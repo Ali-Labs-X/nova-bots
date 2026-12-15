@@ -80,6 +80,8 @@ const ZH = {
   'Open the Memory Bank': '打开记忆库',
   '/{name} takes no text or attachments.': '/{name} 不接受文字或附件。',
   'Memory Bank': '记忆库',
+  'Automatic memory review': '自动记忆整理',
+  'Bots keep memory up to date after each turn. Turn it off and memory changes only when you ask.': '每次回复后，Bot 会自动整理记忆。关闭后，只有你提出时记忆才会改动。',
   'Search all memory': '搜索所有记忆',
   'Edit entry': '编辑条目',
   'Add to memory': '添加到记忆',

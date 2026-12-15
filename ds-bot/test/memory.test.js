@@ -1459,3 +1459,30 @@ test('a memory call names the current part of the Bot chat', async (t) => {
   assert.equal(answer.ok, true)
   assert.equal(requests[0].sessionId, 'b2-part2')
 })
+
+test('the team can pause the automatic memory review, and resume it', async (t) => {
+  const history = {
+    b2: [
+      { event: { seq: 20, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'I moved to Rust' }] } } },
+      { event: { seq: 21, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Noted.' }] } } } },
+    ],
+  }
+  const replies = []
+  const { ctx, call, requests, section, stop } = start({ replies, history, config: { memoryReviewDelayMs: 0 } })
+  t.after(() => stop())
+
+  // Paused: the turn that ends schedules no review, and the prompt no longer promises one.
+  assert.equal((await call('memory-review', { on: false })).value, false)
+  ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(call)
+  assert.equal(requests.length, 0)
+  assert.doesNotMatch(section('b2'), /a memory review reads the new messages/)
+
+  // Resumed: the next turn is reviewed again, and the prompt says so.
+  assert.equal((await call('memory-review', { on: true })).value, true)
+  replies.push(JSON.stringify({ changes: [{ op: 'add', text: 'The user moved to Rust' }] }))
+  ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(call)
+  assert.equal(requests.length, 1)
+  assert.match(section('b2'), /a memory review reads the new messages/)
+})
