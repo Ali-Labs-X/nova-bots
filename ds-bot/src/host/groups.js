@@ -1299,6 +1299,20 @@ export function install(rt) {
   }
   rt.stopRoomWork = stopRoomWork
 
+  // The user stops one Bot everywhere it is at work: its own chat, and its turn in
+  // every group it belongs to. Other Bots keep working.
+  async function stopBot(botId) {
+    await rt.load()
+    const bot = rt.botOf(botId)
+    if (bot === undefined) return false
+    let stopped = await stopChat(bot.id)
+    for (const room of Object.values(rt.state.rooms ?? {})) {
+      if (room.members?.includes(bot.id) && await stopMemberWork(room.id, bot.id)) stopped = true
+    }
+    return stopped
+  }
+  rt.stopBot = stopBot
+
   // The round said such a member posts when done; a failed model call is how it ended.
   // Nobody answers it unless other members of its batch already finished and waited on
   // the barrier for this member.
