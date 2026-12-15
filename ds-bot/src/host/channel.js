@@ -419,6 +419,7 @@ export function install(rt) {
         case 'memory-save':
         case 'memory-history':
         case 'memory-undo':
+        case 'memory-review':
           await rt.load()
           return ok(await rt.memoryEndpoint(endpoint, body))
         case 'clear-chat':
