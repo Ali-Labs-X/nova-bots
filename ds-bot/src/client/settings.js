@@ -102,6 +102,9 @@ function GeneralPage({ roster, actions, run }) {
     actions.setSurface ? h(SetSection, { key: 'mode', title: t('Mode') },
       h(SetRow, { label: t('Classic Agent mode') },
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.setSurface('agent') }, t('Switch')))) : null,
+    roster.memory !== false ? h(SetSection, { key: 'memory', title: t('Memory') },
+      h(SetRow, { label: t('Automatic memory review'), hint: t('Bots keep memory up to date after each turn. Turn it off and memory changes only when you ask.') },
+        h(Switch, { label: t('Automatic memory review'), on: prefs.memoryReview !== false, onChange: on => run(actions.setMemoryReview(on)) }))) : null,
     h(LocationsSection, { key: 'places', actions, run }),
   ]
 }

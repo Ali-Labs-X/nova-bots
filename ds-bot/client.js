@@ -116,6 +116,8 @@ var ZH = {
   "Open the Memory Bank": "打开记忆库",
   "/{name} takes no text or attachments.": "/{name} 不接受文字或附件。",
   "Memory Bank": "记忆库",
+  "Automatic memory review": "自动记忆整理",
+  "Bots keep memory up to date after each turn. Turn it off and memory changes only when you ask.": "每次回复后，Bot 会自动整理记忆。关闭后，只有你提出时记忆才会改动。",
   "Search all memory": "搜索所有记忆",
   "Edit entry": "编辑条目",
   "Add to memory": "添加到记忆",
@@ -1804,6 +1806,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     memoryView: (id, flags = {}) => call2("memory-view", { ...memoryOf(id), ...flags }),
     memoryAsk: (id, text) => call2("memory-ask", { ...memoryOf(id), text }),
     memoryForget: (id, entry) => call2("memory-forget", { ...memoryOf(id), scope: entry.scope, topic: entry.topic, text: entry.text }),
+    setMemoryReview: (on) => after(call2("memory-review", { on })),
     diagnostics: (payload) => call2("diagnostics", payload),
     diagnosticsLog: () => call2("diagnostics-log"),
     diagnosticsClear: () => call2("diagnostics-clear"),
@@ -17776,6 +17779,15 @@ function GeneralPage({ roster, actions, run: run2 }) {
         SetRow,
         { label: t("Classic Agent mode") },
         (0, import_react48.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.setSurface("agent") }, t("Switch"))
+      )
+    ) : null,
+    roster.memory !== false ? (0, import_react48.createElement)(
+      SetSection,
+      { key: "memory", title: t("Memory") },
+      (0, import_react48.createElement)(
+        SetRow,
+        { label: t("Automatic memory review"), hint: t("Bots keep memory up to date after each turn. Turn it off and memory changes only when you ask.") },
+        (0, import_react48.createElement)(Switch, { label: t("Automatic memory review"), on: prefs.memoryReview !== false, onChange: (on) => run2(actions.setMemoryReview(on)) })
       )
     ) : null,
     (0, import_react48.createElement)(LocationsSection, { key: "places", actions, run: run2 })
