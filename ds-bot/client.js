@@ -8467,7 +8467,8 @@ function EarlierUser({ row, actions }) {
     row.images ? (0, import_react17.createElement)("span", { className: "bt-uimages" }, row.images === 1 ? t("1 image") : t("{count} images", { count: row.images })) : null
   ));
 }
-function EarlierParts({ sessionId, roster, actions }) {
+function EarlierParts({ sessionId, roster, actions, closed }) {
+  const [opened, setOpened] = (0, import_react17.useState)(!closed);
   const [view, setView] = (0, import_react17.useState)({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
   const top = (0, import_react17.useRef)(null);
   const busy = (0, import_react17.useRef)(false);
@@ -8506,11 +8507,11 @@ function EarlierParts({ sessionId, roster, actions }) {
     generation.current += 1;
     busy.current = false;
     setView({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
-    load(void 0);
+    if (opened) load(void 0);
     return () => {
       generation.current += 1;
     };
-  }, [sessionId]);
+  }, [sessionId, opened]);
   (0, import_react17.useLayoutEffect)(() => {
     const pending = restore.current;
     restore.current = null;
@@ -8531,6 +8532,13 @@ function EarlierParts({ sessionId, roster, actions }) {
   }));
   const items = [];
   for (const page of view.pages) items.push(...withBtwRows(page.items, page.btw));
+  if (!opened) {
+    return (0, import_react17.createElement)("div", { className: "bt-earlier" }, (0, import_react17.createElement)(
+      "div",
+      { className: "bt-earlier-top" },
+      (0, import_react17.createElement)("button", { type: "button", className: "bt-soft", onClick: () => setOpened(true) }, t("Load earlier"))
+    ));
+  }
   return (0, import_react17.createElement)(
     "div",
     { className: "bt-earlier", role: "feed", "aria-label": t("Earlier messages"), "aria-busy": view.loading },
@@ -8647,7 +8655,7 @@ function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, us
   return unreadOpening ? (0, import_react17.createElement)(import_react17.Fragment, null, (0, import_react17.createElement)("div", { className: "bt-open-new" }, (0, import_react17.createElement)(NewDivider), (0, import_react17.createElement)("div", { className: "bt-time-sep", role: "separator" }, unreadOpening)), body) : body ?? (0, import_react17.createElement)(CellEmpty);
   function triggerBody() {
     if (source.kind === "bot") {
-      if (source.handoff === true) return (0, import_react17.createElement)(EarlierParts, { sessionId, roster, actions });
+      if (source.handoff === true) return (0, import_react17.createElement)(EarlierParts, { key: sessionId, sessionId, roster, actions, closed: source.cleared === true });
       if (source.role === "kickoff" || source.role === "room") return null;
       if (source.role === "secret" || deferred) return null;
       if (source.role === "update") return (0, import_react17.createElement)("div", { className: "bt-event" }, t("Profile updated"));
@@ -11690,7 +11698,10 @@ function commandSource({ roster, actions }) {
     onPick(pick2) {
       if (pick2?.action === "drill") return void 0;
       const command = find(pick2.session.sessionId, `/${pick2?.candidate?.value ?? ""}`);
-      return command && { claim: claimFor(command, pick2.session.sessionId) };
+      if (command === void 0) return void 0;
+      const { sessionId } = pick2.session;
+      void runCommand(command, { roster: roster.getSnapshot(), sessionId, actions }).catch((error) => actions.reportError(error, "command"));
+      return { text: "" };
     },
     matchSpace() {
       return void 0;

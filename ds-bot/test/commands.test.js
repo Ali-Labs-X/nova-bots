@@ -27,11 +27,15 @@ test('a command acts on the Bot, whichever part of its chat is open', async () =
   assert.deepEqual(done, ['b'])
 })
 
-test('the "/" menu claims a picked command', async () => {
+test('the "/" menu runs a picked command, and a typed line claims it', async () => {
   const done = []
   const source = commandSource({ roster: { getSnapshot: () => roster }, actions: { openFolder: id => { done.push(id) } } })
   const [candidate] = await source.candidates({ sessionId: 'b' }, { query: 'fo' })
-  const { claim } = source.onPick({ candidate, session: { sessionId: 'b' } })
+  assert.deepEqual(source.onPick({ candidate, session: { sessionId: 'b' } }), { text: '' })
+  await Promise.resolve()
+  assert.deepEqual(done, ['b'])
+  done.length = 0
+  const { claim } = await source.matchEnter({ sessionId: 'b' }, '/folder')
   await assert.rejects(claim.submit('extra'))
   assert.deepEqual(await claim.submit(''), { kind: 'success' })
   assert.deepEqual(done, ['b'])

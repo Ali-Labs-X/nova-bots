@@ -147,8 +147,8 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, actions, 
     node.style.height = `${node.scrollHeight}px`
   }, [text])
   useEffect(() => { if (!disabled) field.current?.focus() }, [sessionId, disabled])
-  const submit = async () => {
-    const value = text.trim()
+  const submit = async (line = text) => {
+    const value = line.trim()
     if ((value === '' && files.length === 0) || disabled) return
     setError(null)
     setText('')
@@ -156,6 +156,7 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, actions, 
     try {
       const side = parseSideLine(value)
       const command = commandOf(roster, sessionId, value)
+        ?? (files.length === 0 && /^\/[a-z]+$/.test(value) ? commandsFor(roster, sessionId, value)[0] : undefined)
       if (side && roster.byId[sessionId]) {
         await submitSide({ call: actions.sideCall, roster, sessionId, args: side.args, attachments: files, open: chatId => actions.openSideChat(sessionId, chatId) })
       } else if (command && files.length === 0) await runCommand(command, { roster, sessionId, actions })
@@ -175,7 +176,7 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, actions, 
     files.length ? h('div', { className: 'dsb-files' }, files.map((file, index) => h('button', { key: index, type: 'button', title: t('Remove file'), 'aria-label': `${t('Remove file')} ${file.name}`, onClick: () => setFiles(now => now.filter((_, at) => at !== index)) }, file.name, ' ×'))) : null,
     matches.length ? h('div', { className: 'dsb-commands', role: 'listbox', 'aria-label': t('Commands') }, matches.map(command => h('button', {
       key: command.name, type: 'button', role: 'option', 'aria-selected': false,
-      onClick: () => { setText(`/${command.name}`); field.current?.focus() },
+      onClick: () => { void submit(`/${command.name}`); field.current?.focus() },
     }, h('b', null, `/${command.name}`), h('span', null, command.hint())))) : null,
     h('div', { className: 'dsb-composer', 'data-composer-card': '', onDragOver: event => event.preventDefault(), onDrop: drop, 'data-multiline': text.includes('\n') || undefined },
       h('div', { className: 'dsb-composer-tools' },

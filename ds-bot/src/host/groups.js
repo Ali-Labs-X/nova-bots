@@ -65,8 +65,9 @@ const ensureRoomLog = (room) => {
 // A member's own lines are already in its Session, so only the others' are news.
 const unseenLines = (room, memberId) => {
   const since = room.seen[memberId]
-  if (since === undefined) return room.log.slice(-ROOM_FIRST_LOOK)
-  return room.log.filter(line => line.seq > since && line.botId !== memberId).slice(-ROOM_DELTA_MAX)
+  const log = room.clearedSeq === undefined ? room.log : room.log.filter(line => line.seq > room.clearedSeq)
+  if (since === undefined) return log.slice(-ROOM_FIRST_LOOK)
+  return log.filter(line => line.seq > since && line.botId !== memberId).slice(-ROOM_DELTA_MAX)
 }
 
 // A notice keeps its fields, not a finished sentence: the line members read is written
