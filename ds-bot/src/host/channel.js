@@ -372,6 +372,8 @@ export function install(rt) {
           return ok(true)
         case 'stop-chat':
           return ok(await rt.stopChat(String(body.botId ?? '')))
+        case 'stop-bot':
+          return ok(await rt.stopBot(String(body.botId ?? '')))
         case 'stop-member-work':
           return ok(await rt.stopMemberWork(String(body.roomId ?? ''), String(body.botId ?? '')))
         case 'stop-room-work':

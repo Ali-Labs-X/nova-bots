@@ -75,6 +75,7 @@ const ZH = {
   'The folder path is not available here.': '这里无法读取文件夹路径。',
   'Start this chat over. Earlier messages and memory stay saved.': '重新开始这段对话，之前的消息和记忆都会保留。',
   'Stop the work running in this chat': '停止这个对话里正在进行的工作',
+  'Stop this Bot': '叫停这个 Bot',
   'Choose the folder to work in': '选择工作文件夹',
   'Open the Memory Bank': '打开记忆库',
   '/{name} takes no text or attachments.': '/{name} 不接受文字或附件。',
