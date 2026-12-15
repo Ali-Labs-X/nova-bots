@@ -1760,6 +1760,8 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     refreshModels: () => after(call2("models")).catch(() => {
     }),
     efforts: (ref) => call2("efforts", { ref }),
+    // The current part's turns, speed, cache hits and context, for a window without the shell's status bar.
+    runStats: (botId) => call2("run-stats", { botId }),
     folders: () => call2("folders"),
     folderPick: () => call2("folder-pick"),
     folderList: (path) => call2("folder-list", { path: path ?? "" }),
@@ -22290,7 +22292,7 @@ function apply(ctx) {
     () => installCompiledStyles(SIDEBAR_CSS, "sidebar"),
     () => installCompiledStyles(SECRET_CSS, "secrets"),
     () => installCompiledStyles(LEARNING_CSS, "learning"),
-    () => installCompiledStyles(MODEL_CSS + FOLDER_CSS + PICKER_CSS + BOT_SETTINGS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, "models"),
+    () => installCompiledStyles(MODEL_CSS + FOLDER_CSS + PICKER_CSS + BOT_SETTINGS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS + PROVIDERS_CSS, "models"),
     () => installCompiledStyles(USAGE_CSS, "usage"),
     () => installCompiledStyles(SCHEDULE_CSS, "schedules"),
     () => installCompiledStyles(FEEDBACK_CSS, "feedback"),
