@@ -9,7 +9,7 @@ const roster = { ready: true, byId: { b: bot, part2: bot }, roomsById: { r: room
 const names = list => list.map(command => command.name)
 
 test('a Bot chat and a group take every command, another Session none', () => {
-  assert.deepEqual(names(commandsFor(roster, 'part2')), ['clear', 'stop', 'folder', 'memory'])
+  assert.deepEqual(names(commandsFor(roster, 'part2')), ['clear', 'stop', 'folder', 'memory', 'fork'])
   assert.deepEqual(names(commandsFor(roster, 'r')), ['clear', 'stop', 'folder', 'memory'])
   assert.deepEqual(commandsFor(roster, 'other'), [])
   assert.deepEqual(names(commandsFor({ ...roster, memory: false }, 'b', '/m')), [])
@@ -25,6 +25,13 @@ test('a command acts on the Bot, whichever part of its chat is open', async () =
   const done = []
   await runCommand(commandOf(roster, 'part2', '/clear'), { roster, sessionId: 'part2', actions: { clearChat: id => { done.push(id) } } })
   assert.deepEqual(done, ['b'])
+})
+
+test('/fork forks the Bot chat, and a group chat has no /fork', async () => {
+  const done = []
+  await runCommand(commandOf(roster, 'part2', '/fork'), { roster, sessionId: 'part2', actions: { forkChat: id => { done.push(id) } } })
+  assert.deepEqual(done, ['b'])
+  assert.equal(commandOf(roster, 'r', '/fork'), undefined)
 })
 
 test('the "/" menu runs a picked command, and a typed line claims it', async () => {
