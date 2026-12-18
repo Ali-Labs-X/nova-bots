@@ -433,7 +433,9 @@ function EarlierUser({ row, actions }) {
 // The earlier parts of a Bot's own chat, above its current part as one conversation.
 // Pages load from the host as the user scrolls up; a thin line marks where each
 // part begins, the last one where the current part begins.
-function EarlierParts({ sessionId, roster, actions }) {
+// `closed`: the user cleared the chat, so nothing loads until the user asks for it.
+function EarlierParts({ sessionId, roster, actions, closed }) {
+  const [opened, setOpened] = useState(!closed)
   const [view, setView] = useState({ pages: [], cursor: undefined, loading: true, failed: false, startedAt: null })
   const top = useRef(null)
   const busy = useRef(false)
@@ -477,9 +479,9 @@ function EarlierParts({ sessionId, roster, actions }) {
     generation.current += 1
     busy.current = false
     setView({ pages: [], cursor: undefined, loading: true, failed: false, startedAt: null })
-    load(undefined)
+    if (opened) load(undefined)
     return () => { generation.current += 1 }
-  }, [sessionId])
+  }, [sessionId, opened])
   useLayoutEffect(() => {
     const pending = restore.current
     restore.current = null
@@ -500,6 +502,10 @@ function EarlierParts({ sessionId, roster, actions }) {
   }))
   const items = []
   for (const page of view.pages) items.push(...withBtwRows(page.items, page.btw))
+  if (!opened) {
+    return h('div', { className: 'bt-earlier' }, h('div', { className: 'bt-earlier-top' },
+      h('button', { type: 'button', className: 'bt-soft', onClick: () => setOpened(true) }, t('Load earlier'))))
+  }
   return h('div', { className: 'bt-earlier', role: 'feed', 'aria-label': t('Earlier messages'), 'aria-busy': view.loading },
     h('div', { ref: top, className: 'bt-earlier-top' },
       view.loading ? h(Shimmer, null, t('Loading earlier messages…'))
@@ -619,7 +625,7 @@ export function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnCl
   function triggerBody() {
     if (source.kind === 'bot') {
       // A part opens with its handoff package, so the earlier parts go right above it.
-      if (source.handoff === true) return h(EarlierParts, { sessionId, roster, actions })
+      if (source.handoff === true) return h(EarlierParts, { key: sessionId, sessionId, roster, actions, closed: source.cleared === true })
       // Group turns belong to the group chat; the member's own chat stays one-to-one.
       if (source.role === 'kickoff' || source.role === 'room') return null
       // The secret card itself shows what the user did; the note to the Bot stays out.

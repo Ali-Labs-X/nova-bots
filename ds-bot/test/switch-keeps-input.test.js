@@ -397,3 +397,29 @@ test('a state write that fails as a switch ends is warned about, not left unhand
   await settle()
   assert.deepEqual(unhandled, [])
 })
+
+test('a cleared chat starts over with no cards and nothing carried, and its earlier part is kept', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  host.rt.state.questions.b = { id: 'q', callId: 'c', questions: [] }
+  host.rt.state.views = { b: { id: 'v', callId: 'c' } }
+  const result = await host.call('clear-chat', { botId: 'b' })
+  assert.equal(result.ok, true)
+  const { bots, questions, views } = host.state()
+  assert.equal(bots.b.sessionId, result.value.sessionId)
+  assert.deepEqual(bots.b.segments.map(part => [part.sessionId, part.fallback]), [['b', 'cleared']])
+  assert.deepEqual([questions, views], [{}, {}])
+  const [[kind, message]] = host.agentOf(result.value.sessionId).calls
+  assert.equal(kind, 'followup')
+  assert.deepEqual([message.source.handoff, message.source.cleared], [true, true])
+  assert.doesNotMatch(text(message), /## /)
+})
+
+test('a busy chat is not cleared', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  host.agentOf('b').status = 'running'
+  const result = await host.call('clear-chat', { botId: 'b' })
+  assert.equal(result.error.code, 'bot/busy')
+  assert.equal(host.created.length, 0)
+})
