@@ -1498,3 +1498,33 @@ test('a group member with a running DSH subagent stays working and stop-room-wor
   assert.deepEqual(host.agentOf('r1').calls, [], 'suppressed settlement notice does not post to the group')
 })
 
+
+test('stopping a Bot ends its turn in every group it belongs to, and its own chat', async (t) => {
+  const host = await start(t)
+  host.round('c1', host.say('@Writer @Tester 整理文档'))
+  await settle(() => host.agentOf('gb').calls.length === 1)
+  host.begin('gb')
+  host.emit('gb', 'tool/call', { callId: 'k1', name: 'pwsh', arguments: '{}' })
+  const stopped = await host.call('stop-bot', { botId: 'b' })
+  assert.deepEqual([stopped.ok, stopped.value], [true, true])
+  // Its own chat is cancelled as well as its turn in the group, and the group says so.
+  assert.deepEqual(host.agentOf('b').cancelled, [{ kind: 'user' }])
+  assert.deepEqual(host.agentOf('gb').cancelled, [{ kind: 'user' }])
+  const last = logLines(host).at(-1)
+  assert.deepEqual([last.who, last.botId, last.kind], ['Writer', 'b', 'stopped'])
+  // A Bot that is not on the team is left alone.
+  assert.deepEqual((await host.call('stop-bot', { botId: 'zzz' })).value, false)
+})
+
+test('a turn the user stopped drops what still waits for it', async (t) => {
+  const host = await start(t)
+  const agent = host.agentOf('b')
+  // A turn that runs, and one more message that arrives while it runs.
+  agent.followup({ id: 'm1', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+  host.begin('b')
+  agent.followup({ id: 'm2', content: [{ type: 'text', text: 'still to do' }], source: { kind: 'user' } })
+  assert.equal(agent.inbox.nextTurn.length, 1)
+  // The user stops it: nothing it held is left for the driver to wake for.
+  host.emit('b', 'turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await settle(() => agent.inbox.nextTurn.length === 0)
+})

@@ -1256,10 +1256,12 @@ export function install(rt) {
     const sessionId = rt.own(room?.sessions, botId)
     const turnRunning = sessionId !== undefined && rt.live.get(sessionId)?.turn !== undefined
     const subRunning = sessionId !== undefined && rt.hasSubagents?.(sessionId) === true
-    if (room === undefined || member === undefined || sessionId === undefined || (!turnRunning && !subRunning)) return false
+    const switching = sessionId !== undefined && rt.isSwitching?.(sessionId) === true
+    if (room === undefined || member === undefined || sessionId === undefined || (!turnRunning && !subRunning && !switching)) return false
+    if (switching) rt.abandonSwitch?.(sessionId)
     dropMemberFromBatch(room, botId)
     await rt.stopSubagents?.(sessionId)
-    if (turnRunning) {
+    if (turnRunning || switching) {
       const agent = await rt.resolveAgent(sessionId)
       agent.cancel({ kind: 'user' })
     }
@@ -1274,9 +1276,12 @@ export function install(rt) {
     const bot = rt.botOf(botId)
     if (bot === undefined) return false
     const sessionId = rt.chatOf(bot.id)
+    // A switch in flight is work too: it is ended, and hands nothing on.
+    const switching = rt.isSwitching?.(sessionId) === true
+    if (switching) rt.abandonSwitch?.(sessionId)
     await rt.stopSubagents?.(sessionId)
     const agent = await rt.resolveAgent(sessionId)
-    if (agent.status === 'idle') return false
+    if (agent.status === 'idle' && !switching) return false
     agent.cancel({ kind: 'user' })
     return true
   }
@@ -1297,6 +1302,20 @@ export function install(rt) {
     return round || stopped
   }
   rt.stopRoomWork = stopRoomWork
+
+  // The user stops one Bot everywhere it is at work: its own chat, and its turn in
+  // every group it belongs to. Other Bots keep working.
+  async function stopBot(botId) {
+    await rt.load()
+    const bot = rt.botOf(botId)
+    if (bot === undefined) return false
+    let stopped = await stopChat(bot.id)
+    for (const room of Object.values(rt.state.rooms ?? {})) {
+      if (room.members?.includes(bot.id) && await stopMemberWork(room.id, bot.id)) stopped = true
+    }
+    return stopped
+  }
+  rt.stopBot = stopBot
 
   // The round said such a member posts when done; a failed model call is how it ended.
   // Nobody answers it unless other members of its batch already finished and waited on

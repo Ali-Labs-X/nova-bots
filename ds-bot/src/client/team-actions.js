@@ -105,6 +105,8 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     updateBot: (id, patch) => after(call('update-bot', { id, ...patch })),
     refreshModels: () => after(call('models')).catch(() => {}),
     efforts: ref => call('efforts', { ref }),
+    // The current part's turns, speed, cache hits and context, for a window without the shell's status bar.
+    runStats: botId => call('run-stats', { botId }),
     folders: () => call('folders'),
     folderPick: () => call('folder-pick'),
     folderList: path => call('folder-list', { path: path ?? '' }),
@@ -124,6 +126,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     deleteBtw: (sessionId, cardId) => after(call('btw-delete', { sessionId, cardId })),
     answerApproval: (id, choice) => after(call('approval-answer', { id, choice })),
     stopMemberWork: (roomId, botId) => after(call('stop-member-work', { roomId, botId })),
+    stopBot: id => after(call('stop-bot', { botId: id })),
     stopRoomWork: roomId => after(call('stop-room-work', { roomId })),
     // Values go out in these requests and never come back in a response.
     secretSet: payload => after(call('secret-set', payload)),
