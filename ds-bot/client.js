@@ -113,6 +113,8 @@ var ZH = {
   "Start this chat over. Earlier messages and memory stay saved.": "重新开始这段对话，之前的消息和记忆都会保留。",
   "Stop the work running in this chat": "停止这个对话里正在进行的工作",
   "Stop this Bot": "叫停这个 Bot",
+  "Delete conversation": "删除这段对话",
+  "Click again to delete it for good": "再点一次，彻底删除",
   "Choose the folder to work in": "选择工作文件夹",
   "Open the Memory Bank": "打开记忆库",
   "/{name} takes no text or attachments.": "/{name} 不接受文字或附件。",
@@ -1708,6 +1710,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     memoryHistory: (id) => call2("memory-history", memoryOf(id)),
     memoryUndo: (id, row) => call2("memory-undo", { ...memoryOf(id), row }),
     clearChat: (id) => after(call2("clear-chat", memoryOf(id))),
+    wipeChat: (id) => after(call2("wipe-chat", memoryOf(id))),
     stopChat: (botId) => after(call2("stop-chat", { botId })),
     learningAnswer: (id, approve) => after(call2("learning-answer", { id, approve })),
     openConnectors: () => {
@@ -18086,6 +18089,7 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
   }, [menu.x, menu.y, tick]);
+  const [wiping, setWiping] = (0, import_react49.useState)(false);
   if (menu.kind === "agent" || menu.kind === "agent-session") return (0, import_react49.createElement)(AgentMenu, { menu, roster, actions, leaving });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
@@ -18103,6 +18107,7 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       bot ? [t("Rename Bot"), PencilIcon, () => actions.renameBot(bot.id)] : null,
       bot ? [t("Edit Bot"), GearIcon, () => actions.openSettings("bots", bot.id)] : null,
       bot ? [t("Stop this Bot"), StopIcon, () => actions.stopBot(bot.id)] : null,
+      bot ? [wiping ? t("Click again to delete it for good") : t("Delete conversation"), TrashIcon, () => wiping ? actions.wipeChat(bot.id) : setWiping(true), true, true] : null,
       room2 ? [t("Group settings"), GearIcon, () => actions.openSettings("groups", room2.id)] : null,
       room2 ? [t("Rename group"), PencilIcon, () => actions.renameBot(room2.id)] : null,
       bot ? [t("Duplicate"), DuplicateIcon, async () => {
@@ -18125,13 +18130,13 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       import_react49.Fragment,
       { key: index },
       index > 0 ? (0, import_react49.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
-      group.map(([label, Icon, run2, danger]) => (0, import_react49.createElement)("button", {
+      group.map(([label, Icon, run2, danger, keep]) => (0, import_react49.createElement)("button", {
         key: label,
         type: "button",
         role: "menuitem",
         className: danger ? "bt-danger" : void 0,
         onClick: () => {
-          actions.closeMenu();
+          if (keep !== true) actions.closeMenu();
           void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
         }
       }, (0, import_react49.createElement)(Icon), label))

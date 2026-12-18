@@ -21,6 +21,8 @@ export function ContextMenu({ menu, roster, actions, leaving = false }) {
     if (!box) return
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) })
   }, [menu.x, menu.y, tick])
+  // Deleting a conversation keeps the menu open once, so the second click confirms it.
+  const [wiping, setWiping] = useState(false)
   if (menu.kind === 'agent' || menu.kind === 'agent-session') return h(AgentMenu, { menu, roster, actions, leaving })
   const bot = roster.byId[menu.id]
   const room = roster.roomsById[menu.id]
@@ -38,6 +40,7 @@ export function ContextMenu({ menu, roster, actions, leaving = false }) {
       bot ? [t('Rename Bot'), PencilIcon, () => actions.renameBot(bot.id)] : null,
       bot ? [t('Edit Bot'), GearIcon, () => actions.openSettings('bots', bot.id)] : null,
       bot ? [t('Stop this Bot'), StopIcon, () => actions.stopBot(bot.id)] : null,
+      bot ? [wiping ? t('Click again to delete it for good') : t('Delete conversation'), TrashIcon, () => (wiping ? actions.wipeChat(bot.id) : setWiping(true)), true, true] : null,
       room ? [t('Group settings'), GearIcon, () => actions.openSettings('groups', room.id)] : null,
       room ? [t('Rename group'), PencilIcon, () => actions.renameBot(room.id)] : null,
       bot ? [t('Duplicate'), DuplicateIcon, async () => { const copy = await actions.duplicateBot(bot.id); actions.openSession(copy.id) }] : null,
@@ -53,9 +56,13 @@ export function ContextMenu({ menu, roster, actions, leaving = false }) {
   return h('div', { ref, className: 'bt-menu', role: 'menu', 'aria-label': t('{name} actions', { name: bot?.name ?? room.name }), style: place, 'data-leaving': leaving || undefined },
     groups.map((group, index) => h(Fragment, { key: index },
       index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
-      group.map(([label, Icon, run, danger]) => h('button', {
+      group.map(([label, Icon, run, danger, keep]) => h('button', {
         key: label, type: 'button', role: 'menuitem', className: danger ? 'bt-danger' : undefined,
-        onClick: () => { actions.closeMenu(); void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) },
+        onClick: () => {
+          // An item that confirms itself stays open for the second click.
+          if (keep !== true) actions.closeMenu()
+          void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu'))
+        },
       }, h(Icon), label)))))
 }
 
