@@ -848,10 +848,10 @@ export function install(rt) {
 
   // `hard`: past the hard line or the window, the part moves on even without a note
   // from the model. `folder`: the part moves on because its working folder changed.
-  function startSwitch(agent, { resume = false, carry = [], info, joined, overflow = false, failed, bare = false, folder = false, clear = false, hard = overflow || folder || clear } = {}) {
+  function startSwitch(agent, { resume = false, carry = [], info, joined, overflow = false, failed, bare = false, folder = false, clear = false, wipe = false, hard = overflow || folder || clear } = {}) {
     const place = placeOf(agent.id)
     if (place === undefined || switches.has(agent.id) || readOnly()) return undefined
-    const job = { ...place, carry: [...carry], info, joined, resume, overflow, failed, bare, folder, clear, hard, since: Date.now() }
+    const job = { ...place, carry: [...carry], info, joined, resume, overflow, failed, bare, folder, clear, wipe, hard, since: Date.now() }
     switches.set(agent.id, job)
     job.done = runSwitch(agent, job)
       .catch(error => {
@@ -1075,7 +1075,9 @@ export function install(rt) {
       fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
       await ctx.sessions.flush(fresh.session)
       carry.push(...job.carry.splice(0))
-      if (job.stopped) {
+      // A switch the user stopped, or one that deletes the conversation, hands nothing on:
+      // what it held is dropped.
+      if (job.stopped || job.wipe) {
         for (const message of held) agent.inbox.remove(message.id)
         return
       }
@@ -1240,19 +1242,57 @@ export function install(rt) {
   // The user starts a chat over: fresh parts with nothing carried into them, for a Bot's own
   // chat or for a group and every member's conversation there. The earlier parts stay
   // readable, as after every other switch, and memory is not touched.
-  async function clearChat({ botId, roomId }) {
+  // How long a clear waits for the work it stopped to end before it gives up.
+  const CLEAR_SETTLE_MS = 5_000
+
+  // A deleted conversation leaves nothing the Bot can read back: its earlier parts, the
+  // cards it waited on, and a group's transcript and inbox all go.
+  async function wipeAfter(room, owner, ids) {
+    const now = room === undefined ? rt.chatOf(owner.id) : rt.sessionOfRoom(room)
+    for (const id of [...ids, now]) {
+      if (id === undefined) continue
+      delete state.questions[id]
+      if (state.views !== undefined) delete state.views[id]
+    }
+    if (room !== undefined) {
+      room.log = []
+      room.seq = 0
+      room.seen = {}
+      delete room.clearedSeq
+      room.parts = []
+      room.segments = {}
+      rt.roomInbox?.delete(room.id)
+    } else {
+      owner.segments = []
+    }
+    await rt.save()
+  }
+
+  async function clearChat({ botId, roomId, wipe = false }) {
     const room = roomId === undefined ? undefined : rt.roomOf(roomId)
     const owner = room ?? (roomId === undefined ? rt.botOf(botId) : undefined)
     if (owner === undefined) throw Object.assign(new Error('Unknown chat'), { code: 'bot/not-found' })
     const ids = room === undefined ? [rt.chatOf(owner.id)]
       : [rt.sessionOfRoom(room), ...room.members.map(id => room.sessions?.[id])].filter(Boolean)
     const agents = await Promise.all(ids.map(id => rt.resolveAgent(id)))
-    if ((room !== undefined && rt.roomBusy(room.id)) || agents.some(agent => agent.status !== 'idle' || switches.has(agent.id))) {
-      throw Object.assign(new Error(`${owner.name} is working. Stop it or wait, then clear the chat.`), { code: 'bot/busy' })
+    const busy = () => (room !== undefined && rt.roomBusy(room.id)) || agents.some(agent => agent.status !== 'idle' || switches.has(agent.id))
+    if (busy()) {
+      // A clear is a stop as well: the work is ended, and the chat is cleared once it has.
+      if (room !== undefined) await rt.stopRoomWork?.(room.id)
+      else await rt.stopChat?.(owner.id)
+      for (const id of ids) if (switches.has(id)) abandonSwitch(id)
+      const deadline = Date.now() + CLEAR_SETTLE_MS
+      while (busy() && Date.now() < deadline) {
+        await Promise.all(agents.map(agent => Promise.resolve(agent.whenIdle?.()).catch(() => {})))
+        if (!busy()) break
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      if (busy()) throw Object.assign(new Error(`${owner.name} is working. Stop it or wait, then clear the chat.`), { code: 'bot/busy' })
     }
-    const jobs = agents.map(agent => startSwitch(agent, { clear: true }))
+    const jobs = agents.map(agent => startSwitch(agent, { clear: true, ...(wipe ? { wipe: true } : {}) }))
     await Promise.all(jobs.map(job => job?.done))
     if (jobs.some(job => job?.moved !== true)) throw new Error(`The chat with ${owner.name} could not be cleared`)
+    if (wipe) await wipeAfter(room, owner, ids)
     return { sessionId: room === undefined ? rt.chatOf(owner.id) : rt.sessionOfRoom(room) }
   }
 

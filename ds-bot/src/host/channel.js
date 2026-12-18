@@ -427,6 +427,9 @@ export function install(rt) {
         case 'clear-chat':
           await rt.load()
           return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId }))
+        case 'wipe-chat':
+          await rt.load()
+          return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId, wipe: true }))
         case 'learning-answer':
           await rt.load()
           return ok(await rt.learningEndpoint(endpoint, body))

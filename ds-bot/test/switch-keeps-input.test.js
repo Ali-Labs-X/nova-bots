@@ -89,7 +89,7 @@ async function start({ fail = {}, services = {}, home: reuse } = {}) {
           calls.push(['send', message, target, wakeup])
           persist(agents)
         },
-        cancel() {},
+        cancel() { this.status = 'idle' },
         async whenIdle() {},
         async runMaintenance(fn) { return fn(AbortSignal.timeout(60_000)) },
         inbox: {
@@ -415,11 +415,20 @@ test('a cleared chat starts over with no cards and nothing carried, and its earl
   assert.doesNotMatch(text(message), /## /)
 })
 
-test('a busy chat is not cleared', async (t) => {
+test('a busy chat is stopped and then cleared', async (t) => {
   const host = await start()
   t.after(() => host.stop())
   host.agentOf('b').status = 'running'
   const result = await host.call('clear-chat', { botId: 'b' })
-  assert.equal(result.error.code, 'bot/busy')
-  assert.equal(host.created.length, 0)
+  assert.equal(result.ok, true)
+  assert.equal(host.created.length, 1)
+})
+
+test('a deleted conversation leaves no earlier part behind', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  assert.equal((await host.call('clear-chat', { botId: 'b' })).ok, true)
+  assert.equal(host.state().bots.b.segments.length, 1, 'the first clear keeps the earlier part')
+  assert.equal((await host.call('wipe-chat', { botId: 'b' })).ok, true)
+  assert.deepEqual(host.state().bots.b.segments, [], 'a delete leaves nothing to read back')
 })

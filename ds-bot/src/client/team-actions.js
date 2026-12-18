@@ -64,6 +64,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     memoryHistory: id => call('memory-history', memoryOf(id)),
     memoryUndo: (id, row) => call('memory-undo', { ...memoryOf(id), row }),
     clearChat: id => after(call('clear-chat', memoryOf(id))),
+    wipeChat: id => after(call('wipe-chat', memoryOf(id))),
     stopChat: botId => after(call('stop-chat', { botId })),
     learningAnswer: (id, approve) => after(call('learning-answer', { id, approve })),
     openConnectors: () => { ui.set(state => ({ ...state, settings: { page: 'connectors', id: null }, menu: null, palette: null, newChat: null })) },
