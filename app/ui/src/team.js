@@ -144,7 +144,7 @@ export function createTeam() {
   const after = promise => promise.then(async (value) => { await pull().catch(() => {}); return value })
   const partFor = (id) => {
     const bot = roster.getSnapshot().byId[id]
-    return bot ? currentPart(bot) : id
+    return bot ? currentPart(bot) : roster.getSnapshot().roomsById[id]?.sessionId ?? id
   }
 
   const actions = {
