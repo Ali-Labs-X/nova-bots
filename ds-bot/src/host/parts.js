@@ -657,6 +657,14 @@ export function install(rt) {
       : `${head} It is the note written at the end of part ${segment.noteFrom}, carried over unchanged; anything newer is in the messages below, and read_own_chat finds the rest.)\n\n${segment.note}`
   }
 
+  // Opens a part the user cleared to: it carries nothing, and the chat hangs its
+  // earlier parts on it.
+  const clearedPackage = number => [
+    `[Handoff · part ${number}]`,
+    'The user cleared this chat, so it starts over here with nothing carried over. This message is not from the user.',
+    'Do not go on with earlier work unless the user asks for it. Nothing needs an answer now; wait for the next message.',
+  ].join('\n')
+
   function handoffPackage({ room, self = false, segment, lines, number, resume, overflow, failed, bare, folder }) {
     const where = room === undefined ? 'your own chat with the user'
       : self ? `the group chat "${room.name}"` : `your conversation in the group chat "${room.name}"`
@@ -708,6 +716,7 @@ export function install(rt) {
     ...(resume && job.info ? job.info : { kind: SOURCE_KIND, form: 'relay', role: 'handoff', senderName: 'Nova Bots' }),
     exchangeId: job.info?.exchangeId ?? randomUUID(),
     handoff: true,
+    ...(job.clear ? { cleared: true } : {}),
     ...(resume ? { resume: true } : {}),
     ...(resume && job.joined?.length ? { joined: job.joined } : {}),
   })
@@ -1027,6 +1036,10 @@ export function install(rt) {
       bot.sessionId = freshId
       // The card's call stays in the old part, so the fresh part shows it in the
       // composer dock, which takes a card without a call.
+      if (job.clear) {
+        delete state.questions[agent.id]
+        if (state.views !== undefined) delete state.views[agent.id]
+      }
       if (state.questions[agent.id] !== undefined) {
         const { callId: _call, ...question } = state.questions[agent.id]
         state.questions[freshId] = question
@@ -1038,6 +1051,8 @@ export function install(rt) {
         delete state.views[agent.id]
       }
     }
+    // Posts from before the clear are not news to the members' fresh conversations.
+    if (job.clear && room !== undefined) room.clearedSeq = room.seq ?? 0
     await rt.save()
     // A model the user picked until now went to the earlier part, which was still the
     // Bot's; from here on a change goes to the fresh one.
@@ -1061,11 +1076,11 @@ export function install(rt) {
         folderRetry.set(freshId, Date.now() + FOLDER_RETRY_MS)
         rt.warn('the fresh part of %s did not start in %s; it works in %s', name, intended, cwd)
       }
-      const text = handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, failed: job.failed, bare: job.bare, folder })
-      if (!job.clear) {
-        freshParts.set(freshId, estimateTokens(text))
-        fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
-      }
+      const text = job.clear
+        ? clearedPackage(number + 1)
+        : handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, failed: job.failed, bare: job.bare, folder })
+      freshParts.set(freshId, estimateTokens(text))
+      fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
       await ctx.sessions.flush(fresh.session)
       carry.push(...job.carry.splice(0))
       if (job.stopped) {
