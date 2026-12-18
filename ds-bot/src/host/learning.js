@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { replaceFile } from './files.js'
-import { looksLikeKey, looksSecret, writtenIn } from './memory.js'
+import { isQuotaError, looksLikeKey, looksSecret, REVIEW_BACKOFF_MS, writtenIn } from './memory.js'
 import { validateCapabilityName } from './capabilities.js'
 
 export const LEARNING = {
@@ -300,6 +300,15 @@ export function install(rt) {
   }
   let stopped = false
   let writing = Promise.resolve()
+  // A model account that cannot take a call now refuses the next ones the same way, so
+  // after such a failure no pass runs until the cooldown is over. What was pending stays
+  // pending: the pass after the cooldown reads it.
+  let backoffUntil = 0
+  const backingOff = () => Date.now() < backoffUntil
+  function holdPasses(error) {
+    backoffUntil = Date.now() + REVIEW_BACKOFF_MS
+    rt.warn('the learning review stopped for %d minutes: %s', REVIEW_BACKOFF_MS / 60_000, error?.message ?? error)
+  }
   const persist = () => {
     if (stopped) return writing
     const text = JSON.stringify(data(), null, 1)
@@ -493,12 +502,15 @@ export function install(rt) {
   // proposal still waiting is skipped: its chat is read again in the next pass.
   let running
   async function run() {
-    if (stopped) return 0
+    if (stopped || backingOff()) return 0
     if (running) return running
     running = (async () => {
       const store = data()
       store.lastRun = Date.now()
       let made = 0
+      // A model call the account cannot take ends the pass here: the rest of it would
+      // meet the same wall, and nothing else runs until the cooldown is over.
+      let quota = false
       for (const [botId, pendingSessions] of Object.entries(store.pending)) {
         if (stopped) break
         const bot = rt.botOf(botId)
@@ -541,11 +553,16 @@ export function install(rt) {
           if (remaining.length === 0) delete store.pending[botId]
           else store.pending[botId] = remaining
         } catch (error) {
+          if (isQuotaError(error)) {
+            quota = true
+            holdPasses(error)
+            break
+          }
           rt.warn('the learning review of %s failed: %s', bot.name, error?.message ?? error)
           continue
         }
       }
-      if (config.agentsMd !== false) {
+      if (config.agentsMd !== false && !quota) {
         for (const [folder, group] of Object.entries(store.agentsPending)) {
           if (stopped) break
           let bot = rt.botOf(group.botId)
@@ -594,6 +611,10 @@ export function install(rt) {
               if (queue.records.length === 0) delete store.agentsPending[folder]
             }
           } catch (error) {
+            if (isQuotaError(error)) {
+              holdPasses(error)
+              break
+            }
             rt.warn('the AGENTS.md review of %s failed: %s', folder, error?.message ?? error)
           }
         }
@@ -605,7 +626,7 @@ export function install(rt) {
   }
 
   const due = () => {
-    if (stopped) return false
+    if (stopped || backingOff()) return false
     const store = data()
     const hasPending = Object.values(store.pending).some(sessions => sessions.length > 0)
       || (config.agentsMd !== false && Object.values(store.agentsPending).some(queue => queue.records?.length > 0))

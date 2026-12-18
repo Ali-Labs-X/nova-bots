@@ -61,6 +61,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     openFolder: (id) => { ui.set(state => ({ ...state, folder: { id, token: Date.now() } })) },
     closeFolder: () => { ui.set(state => (state.folder ? { ...state, folder: null } : state)) },
     memorySave: (id, entry) => call('memory-save', { ...memoryOf(id), ...entry }),
+    memoryClear: (id, scope) => call('memory-clear', { ...memoryOf(id), scope }),
     memoryHistory: id => call('memory-history', memoryOf(id)),
     memoryUndo: (id, row) => call('memory-undo', { ...memoryOf(id), row }),
     clearChat: id => after(call('clear-chat', memoryOf(id))),

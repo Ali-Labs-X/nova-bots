@@ -797,6 +797,8 @@ const ZH = {
   'Remove from memory': '从记忆中删除',
   'Click again to remove': '再点一次删除',
   Remove: '删除',
+  'Clear all memory': '清空全部记忆',
+  'Click again to clear': '再点一次清空',
   'Ask or update': '询问或更新',
   "Ask about or update {name}'s memory": '询问或更新 {name} 的记忆',
   Send: '发送',

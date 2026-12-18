@@ -35,6 +35,7 @@ export function MemoryBank({ start, roster, actions }) {
   const [adding, setAdding] = useState('')
   const [error, setError] = useState('')
   const [history, setHistory] = useState(null)
+  const [sure, setSure] = useState(false)
   useEscape(actions.closeMemoryBank)
   useEffect(() => {
     let stop = false
@@ -58,6 +59,9 @@ export function MemoryBank({ start, roster, actions }) {
   const save = (place, entry, text) => apply(place, actions.memorySave(place.id, { scope: place.scope, topic: entry.topic, match: entry.text, text }))
   const remove = (place, entry) => apply(place, actions.memoryForget(place.id, entry))
   const place = places.find(item => item.key === selected)
+  const clearAll = async () => {
+    if (place !== undefined && await apply(place, actions.memoryClear(place.id, place.scope))) setSure(false)
+  }
   const showHistory = async () => {
     if (history !== null) { setHistory(null); return }
     try { setHistory((await actions.memoryHistory(place.id)).filter(row => row.scope === place.scope)) } catch (failure) { setError(failure?.message ?? String(failure)) }
@@ -84,13 +88,14 @@ export function MemoryBank({ start, roster, actions }) {
     h('div', { className: 'bt-bank-scrim', onMouseDown: actions.closeMemoryBank }),
     h('div', { className: 'bt-bank', role: 'dialog', 'aria-modal': true, 'aria-label': t('Memory Bank') },
       h('header', null, h(MemoryIcon), h('h2', null, t('Memory Bank')),
-        h('input', { type: 'search', value: query, placeholder: t('Search all memory'), 'aria-label': t('Search all memory'), onChange: event => setQuery(event.target.value) }),
+        h('input', { type: 'search', value: query, placeholder: t('Search all memory'), 'aria-label': t('Search all memory'), onChange: event => { setQuery(event.target.value); setSure(false) } }),
         h('button', { type: 'button', disabled: place === undefined, 'aria-pressed': history !== null, onClick: showHistory }, t('History')),
         h('button', { type: 'button', onClick: download }, t('Export')),
+        h('button', { type: 'button', disabled: place === undefined || query !== '', 'aria-label': sure ? t('Click again to clear') : t('Clear all memory'), title: t('Clear all memory'), onBlur: () => setSure(false), onClick: () => (sure ? clearAll() : setSure(true)) }, sure ? t('Clear') : t('Clear all memory')),
         h('button', { type: 'button', 'aria-label': t('Close memory'), onClick: actions.closeMemoryBank }, h(CloseIcon))),
       h('nav', { 'aria-label': t('Memory') }, places.map(item => h('button', {
         key: item.key, type: 'button', 'aria-current': item.key === selected && query === '' ? 'true' : undefined,
-        onClick: () => { setSelected(item.key); setQuery(''); setHistory(null) },
+        onClick: () => { setSelected(item.key); setQuery(''); setHistory(null); setSure(false) },
       }, h('span', null, item.name), h('small', null, countOf(item))))),
       h('section', null,
         error ? h('p', { className: 'bt-bank-error', role: 'alert' }, hostText(error)) : null,
