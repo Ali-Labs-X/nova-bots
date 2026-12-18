@@ -1236,3 +1236,26 @@ test('without file storage a message past 20,000 characters is not sent', async 
   await tool('message_bot', { to: 'Writer', message: 'x'.repeat(20_000) }, 'a')
   assert.equal(agentOf('b').calls.length, 1)
 })
+
+test('a part that keeps overflowing stops being switched', async (t) => {
+  const { ctx, agentOf, fire, stop } = await start(team())
+  t.after(stop)
+  let made = 0
+  ctx.sessionController.create = async () => ({ sessionId: `s${++made}` })
+  const current = () => rt.state.bots.b.sessionId
+  const overflow = async (id) => {
+    await fire('agent/request-error', { agent: agentOf(id), failure: { code: 'CONTEXT_WINDOW_EXCEEDED' }, signal: AbortSignal.timeout(60_000) })
+  }
+  // The first two overflows move the Bot on to a fresh part.
+  await overflow(current())
+  for (let n = 0; n < 400 && made < 1; n += 1) await delay(5)
+  assert.equal(made, 1, 'the first overflow moves to a fresh part')
+  await overflow(current())
+  for (let n = 0; n < 400 && made < 2; n += 1) await delay(5)
+  assert.equal(made, 2, 'the second overflow moves again')
+  // A third one is answered with the error: a part that cannot be made to fit is not
+  // switched for ever.
+  await overflow(current())
+  await delay(300)
+  assert.equal(made, 2, 'a third overflow does not start another part')
+})
