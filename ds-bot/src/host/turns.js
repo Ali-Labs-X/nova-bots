@@ -530,6 +530,18 @@ export function install(rt) {
     noteSubagentEnd(info?.id)
   })
 
+  // What a Session still holds when its turn was stopped is dropped, so the driver does
+  // not wake for it and start another turn.
+  const dropQueued = (id) => {
+    // A host that resolves no agents (the unit tests of this module alone) holds nothing.
+    if (typeof rt.resolveAgent !== 'function') return
+    try {
+      void Promise.resolve(rt.resolveAgent(id)).then((agent) => {
+        for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) agent.inbox.remove(message.id)
+      }).catch(() => {})
+    } catch { /* nothing to drop */ }
+  }
+
   ctx.on('session/event', (session, event) => {
     const id = session?.id
     if (id === undefined) return
@@ -825,7 +837,11 @@ export function install(rt) {
         const later = entry.later ?? []
         entry.later = []
         if (steerCut || suppressedSubagent) break
-        for (const result of later) {
+        // A turn the user stopped ends there: a result that came back for other work is
+        // not handed on to start a new turn, and what still waits for this Session goes.
+        const userStop = event.data?.reason?.kind === 'aborted' && event.data.reason.reason?.kind === 'user'
+        if (userStop) dropQueued(id)
+        for (const result of userStop ? [] : later) {
           void rt.deliver({
             fromId: result.info.senderSessionId,
             toId: rt.selfOf(id),

@@ -721,6 +721,11 @@ export function install(rt) {
 
   /** @type {Map<string, {botId:string, roomId?:string, carry:any[], info?:any, joined?:any[], resume:boolean, overflow:boolean, failed?:string, bare?:boolean, folder?:boolean, hard:boolean, started?:boolean, moved?:boolean, noteFailed?:boolean}>} */
   const switches = new Map()
+  // A stop during a switch ends it: nothing it held is handed on to the next part.
+  const abandonSwitch = (sessionId) => {
+    const job = switches.get(sessionId)
+    if (job !== undefined) job.stopped = true
+  }
   // Parts whose move to their working folder failed, and the time before which it is
   // not tried again.
   const folderRetry = new Map()
@@ -856,6 +861,11 @@ export function install(rt) {
       })
       .finally(async () => {
         switches.delete(agent.id)
+        if (job.stopped) {
+          delete state.switching[agent.id]
+          await rt.save()
+          return
+        }
         if (job.moved) {
           // A move that had to put input back keeps the part marked for the restart pass.
           if (job.kept !== true) {
@@ -1065,6 +1075,10 @@ export function install(rt) {
       fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
       await ctx.sessions.flush(fresh.session)
       carry.push(...job.carry.splice(0))
+      if (job.stopped) {
+        for (const message of held) agent.inbox.remove(message.id)
+        return
+      }
       await forward(job, [...carry, ...held])
     } catch (error) {
       job.kept = true
@@ -1508,5 +1522,5 @@ export function install(rt) {
     return { sessionId: parts.at(-1).sessionId, ...(await partPage(parts, index, cursor)) }
   }
 
-  Object.assign(rt, { clock, partsOf, historyEntry, partLines, noteText, earlierPage, chatPage, displayItems, followFolder, clearChat, heldBack, switchJobs: () => switches.values() })
+  Object.assign(rt, { clock, partsOf, historyEntry, partLines, noteText, earlierPage, chatPage, displayItems, followFolder, clearChat, heldBack, switchJobs: () => switches.values(), isSwitching: sessionId => switches.has(sessionId), abandonSwitch })
 }
