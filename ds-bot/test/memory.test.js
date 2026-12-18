@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { format } from 'node:util'
 import { createRuntime } from '../index.js'
 import {
-  MEMORY_LIMITS, addLink, cleanEntry, cleanTopic, formatEntry, insertEntry, looksLikeKey,
+  MEMORY_LIMITS, REVIEW_BACKOFF_MS, addLink, cleanEntry, cleanTopic, formatEntry, insertEntry, isQuotaError, looksLikeKey,
   looksSecret, matchEntries, parseAsk, parseMemory, parseReview, reviewEntries, removeLink, splitMeta, writtenIn,
 } from '../src/host/memory.js'
 import { latestMemoryChange, summaryBlocks } from '../src/client/text.js'
@@ -648,6 +648,7 @@ test('a host that only reads the team shows memory but changes none of it', asyn
   await assert.rejects(tool('remember', { text: 'Likes tea' }, 'b2'), /Memory cannot change now: The Bot team in .* is open in another Nova instance/)
   assert.equal((await call('memory-view', { botId: 'b2' })).ok, true)
   assert.equal((await call('memory-ask', { botId: 'b2', text: 'hi' })).error.code, 'bot/read-only')
+  assert.equal((await call('memory-clear', { botId: 'b2', scope: 'own' })).error.code, 'bot/read-only')
   assert.match(section('b2'), /^# Your memory/)
   assert.equal(existsSync(join(home, 'memory', 'snapshots')), false)
 })
@@ -1485,4 +1486,108 @@ test('the team can pause the automatic memory review, and resume it', async (t) 
   await reviewed(call)
   assert.equal(requests.length, 1)
   assert.match(section('b2'), /a memory review reads the new messages/)
+})
+
+test('the Memory Bank wipes one place whole: MEMORY.md and its topics, in one journalled change', async (t) => {
+  const { tool, call, read, journal, home, stop } = start()
+  t.after(() => stop())
+  await tool('remember', { text: 'Likes tea' }, 'b2')
+  await tool('remember', { text: 'Flies from Hangzhou', topic: 'travel' }, 'b2')
+  await tool('remember', { text: 'Ship on Friday', scope: 'team' }, 'm1')
+
+  const own = (await call('memory-clear', { botId: 'b2', scope: 'own' })).value
+  assert.deepEqual(own.entries.map(entry => [entry.scope, entry.text]), [['team', 'Ship on Friday']])
+  assert.equal(read('bots', 'b2', 'MEMORY.md'), '# Memory\n\n## Index\n')
+  assert.equal(existsSync(join(home, 'memory', 'bots', 'b2', 'travel.md')), false)
+  // The change went through the write-ahead record, so nothing is left pending.
+  assert.equal(existsSync(join(home, 'memory', 'pending.json')), false)
+  const row = journal().at(-1)
+  assert.deepEqual([row.op, row.scope, row.file, row.actor, row.actorName, row.removed], ['clear', 'bot:b2', 'MEMORY.md', 'user', 'user', ['MEMORY.md', 'travel.md']])
+  // Another place keeps what it has.
+  assert.match(read('team', 'MEMORY.md'), /- Ship on Friday/)
+
+  // The team place is reached through a Bot's panel, as the bank reaches it.
+  const team = (await call('memory-clear', { botId: 'b2', scope: 'team' })).value
+  assert.deepEqual(team.entries, [])
+  assert.equal(read('team', 'MEMORY.md'), '# Memory\n\n## Index\n')
+
+  // A group place wipes its own memory and nothing else.
+  await tool('remember', { text: 'Builds go in the out folder' }, 'g3')
+  const group = (await call('memory-clear', { roomId: 'r1', scope: 'group' })).value
+  assert.deepEqual(group.entries, [])
+  assert.equal(read('groups', 'r1', 'MEMORY.md'), '# Memory\n\n## Index\n')
+
+  // A file that cannot be read stops the wipe, as it stops every other change.
+  mkdirSync(join(home, 'memory', 'bots', 'b3', 'MEMORY.md'), { recursive: true })
+  const refused = await call('memory-clear', { botId: 'b3', scope: 'own' })
+  assert.match(refused.error.message, /Memory file .*MEMORY\.md could not be read \(EISDIR\)\. Nova Bots leaves it as it is/)
+  assert.deepEqual(readdirSync(join(home, 'memory', 'bots', 'b3')), ['MEMORY.md'])
+  assert.equal(existsSync(join(home, 'memory', 'pending.json')), false)
+})
+
+test('a review that meets a quota failure waits out a cooldown; another failure does not, and the panel is never held back', async (t) => {
+  const history = {
+    b2: [
+      { event: { seq: 20, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'I moved to Rust' }] } } },
+      { event: { seq: 21, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Noted.' }] } } } },
+    ],
+  }
+  const replies = [new Error('429 rate_limit_error')]
+  const { ctx, call, read, requests, warnings, stop } = start({ replies, history, config: { memoryReviewDelayMs: 0 } })
+  t.after(() => stop())
+  await call('state', {})
+  ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(call)
+  assert.equal(requests.length, 1)
+  assert.equal(warnings.filter(line => line.includes('no automatic review runs for 30 minutes')).length, 1, warnings.join('\n'))
+
+  // The next turn that ends schedules nothing while the account is on cooldown.
+  history.b2.push({ event: { seq: 22, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'I like tea' }] } } })
+  ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(call)
+  assert.equal(requests.length, 1)
+  assert.equal((await call('state', {})).value.memoryReviews, 0)
+
+  // The user's own panel call is not held back by it.
+  replies.push(JSON.stringify({ reply: 'You like tea.', changes: [] }))
+  const asked = (await call('memory-ask', { botId: 'b2', text: 'What do I like?' })).value
+  assert.equal(asked.reply, 'You like tea.')
+  assert.equal(requests.length, 2)
+
+  // Once the cooldown is over, the next turn that ends is reviewed again.
+  replies.push(JSON.stringify({ changes: [{ op: 'add', text: 'The user likes tea' }] }))
+  const now = Date.now
+  const later = t.mock.method(Date, 'now', () => now() + REVIEW_BACKOFF_MS + 1_000)
+  ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(call)
+  later.mock.restore()
+  assert.equal(requests.length, 3)
+  assert.match(requests[2].messages[0].content[0].text, /User: I like tea/)
+  assert.match(read('bots', 'b2', 'MEMORY.md'), /- The user likes tea \[/)
+
+  // A failure that is not a quota one keeps today's behavior: the review tries again.
+  const other = start({ replies: [new Error('500 internal server error'), JSON.stringify({ changes: [] })], history, config: { memoryReviewDelayMs: 0 } })
+  t.after(() => other.stop())
+  await other.call('state', {})
+  other.ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(other.call)
+  assert.equal(other.requests.length, 1)
+  assert.ok(other.warnings.some(line => line.includes('memory review of chat:b2 failed')), other.warnings.join('\n'))
+  assert.ok(!other.warnings.some(line => line.includes('no automatic review')), other.warnings.join('\n'))
+  other.ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(other.call)
+  assert.equal(other.requests.length, 2)
+})
+
+test('a model call the account cannot take is told from any other failure', () => {
+  const coded = code => Object.assign(new Error('the model refused the call'), { code })
+  for (const failure of [
+    new Error('429 rate_limit_error'), new Error('402 insufficient_balance_error'), new Error('QUOTA'),
+    new Error('You exceeded your current quota'), coded('QUOTA'), coded('ACCOUNT_QUOTA'), coded('RATE_LIMIT'),
+    Object.assign(new Error('too many requests'), { status: 429 }),
+  ]) assert.equal(isQuotaError(failure), true, failure.message)
+  for (const failure of [
+    new Error('500 internal server error'), new Error('401: Unauthorized'), new Error('403 Forbidden'),
+    new Error('The model wrote nothing'), new Error('provider down'), coded('SERVER'), coded('AUTH'),
+  ]) assert.equal(isQuotaError(failure), false, failure.message)
 })

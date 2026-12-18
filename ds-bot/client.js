@@ -843,6 +843,8 @@ var ZH = {
   "Remove from memory": "从记忆中删除",
   "Click again to remove": "再点一次删除",
   Remove: "删除",
+  "Clear all memory": "清空全部记忆",
+  "Click again to clear": "再点一次清空",
   "Ask or update": "询问或更新",
   "Ask about or update {name}'s memory": "询问或更新 {name} 的记忆",
   Send: "发送",
@@ -1705,6 +1707,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
       ui2.set((state) => state.folder ? { ...state, folder: null } : state);
     },
     memorySave: (id, entry) => call2("memory-save", { ...memoryOf(id), ...entry }),
+    memoryClear: (id, scope) => call2("memory-clear", { ...memoryOf(id), scope }),
     memoryHistory: (id) => call2("memory-history", memoryOf(id)),
     memoryUndo: (id, row) => call2("memory-undo", { ...memoryOf(id), row }),
     clearChat: (id) => after(call2("clear-chat", memoryOf(id))),
@@ -11773,6 +11776,7 @@ function MemoryBank({ start, roster, actions }) {
   const [adding, setAdding] = (0, import_react24.useState)("");
   const [error, setError] = (0, import_react24.useState)("");
   const [history, setHistory] = (0, import_react24.useState)(null);
+  const [sure, setSure] = (0, import_react24.useState)(false);
   useEscape(actions.closeMemoryBank);
   (0, import_react24.useEffect)(() => {
     let stop = false;
@@ -11801,6 +11805,9 @@ function MemoryBank({ start, roster, actions }) {
   const save = (place2, entry, text) => apply2(place2, actions.memorySave(place2.id, { scope: place2.scope, topic: entry.topic, match: entry.text, text }));
   const remove = (place2, entry) => apply2(place2, actions.memoryForget(place2.id, entry));
   const place = places.find((item) => item.key === selected);
+  const clearAll = async () => {
+    if (place !== void 0 && await apply2(place, actions.memoryClear(place.id, place.scope))) setSure(false);
+  };
   const showHistory = async () => {
     if (history !== null) {
       setHistory(null);
@@ -11842,9 +11849,13 @@ function MemoryBank({ start, roster, actions }) {
         null,
         (0, import_react24.createElement)(MemoryIcon),
         (0, import_react24.createElement)("h2", null, t("Memory Bank")),
-        (0, import_react24.createElement)("input", { type: "search", value: query, placeholder: t("Search all memory"), "aria-label": t("Search all memory"), onChange: (event) => setQuery(event.target.value) }),
+        (0, import_react24.createElement)("input", { type: "search", value: query, placeholder: t("Search all memory"), "aria-label": t("Search all memory"), onChange: (event) => {
+          setQuery(event.target.value);
+          setSure(false);
+        } }),
         (0, import_react24.createElement)("button", { type: "button", disabled: place === void 0, "aria-pressed": history !== null, onClick: showHistory }, t("History")),
         (0, import_react24.createElement)("button", { type: "button", onClick: download2 }, t("Export")),
+        (0, import_react24.createElement)("button", { type: "button", disabled: place === void 0 || query !== "", "aria-label": sure ? t("Click again to clear") : t("Clear all memory"), title: t("Clear all memory"), onBlur: () => setSure(false), onClick: () => sure ? clearAll() : setSure(true) }, sure ? t("Clear") : t("Clear all memory")),
         (0, import_react24.createElement)("button", { type: "button", "aria-label": t("Close memory"), onClick: actions.closeMemoryBank }, (0, import_react24.createElement)(CloseIcon))
       ),
       (0, import_react24.createElement)("nav", { "aria-label": t("Memory") }, places.map((item) => (0, import_react24.createElement)("button", {
@@ -11855,6 +11866,7 @@ function MemoryBank({ start, roster, actions }) {
           setSelected(item.key);
           setQuery("");
           setHistory(null);
+          setSure(false);
         }
       }, (0, import_react24.createElement)("span", null, item.name), (0, import_react24.createElement)("small", null, countOf(item))))),
       (0, import_react24.createElement)(

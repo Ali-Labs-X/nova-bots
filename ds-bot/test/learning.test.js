@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
 import { agentsProblem, agentsRequest, applyEdits, LEARNING, parseJson, skillProblem, withoutReviewedAgentsRecords } from '../src/host/learning.js'
+import { REVIEW_BACKOFF_MS } from '../src/host/memory.js'
 import { fakeContext } from './fake-ctx.js'
 
 const TEAM = {
@@ -942,4 +943,29 @@ test('a failed chat read keeps that Bot pending while other Bots are reviewed', 
   assert.equal(runtime.learningState().pending.b3, undefined)
   assert.equal(runtime.learningState().cursors.b3, 11)
   assert.equal(runtime.requests.length, 1)
+})
+
+test('a pass that meets a quota failure waits out a cooldown, and keeps what was pending', async t => {
+  const runtime = await startRuntime({ replies: [new Error('429 rate_limit_error'), noneReply], config: { learningTimes: { tickMs: 100_000 } } })
+  t.after(() => runtime.stop())
+  await finishTurn(runtime.ctx)
+  await until(() => runtime.learningState().pending?.b2?.includes('b2'))
+
+  await runtime.rt.learningRun()
+  assert.equal(runtime.requests.length, 1)
+  // The pass stopped at the wall: the Bot's chat is still pending, and nothing else ran.
+  assert.deepEqual(runtime.learningState().pending.b2, ['b2'])
+  assert.deepEqual(runtime.learningState().proposals ?? {}, {})
+
+  // No pass runs while the account is on cooldown.
+  assert.equal(await runtime.rt.learningRun(), 0)
+  assert.equal(runtime.requests.length, 1)
+
+  // Once the cooldown is over the pending work is read, with no step of the user's own.
+  const now = Date.now
+  const later = t.mock.method(Date, 'now', () => now() + REVIEW_BACKOFF_MS + 1_000)
+  await runtime.rt.learningRun()
+  later.mock.restore()
+  assert.equal(runtime.requests.length, 2)
+  assert.equal(runtime.learningState().pending?.b2, undefined)
 })

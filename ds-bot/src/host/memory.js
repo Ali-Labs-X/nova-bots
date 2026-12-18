@@ -84,6 +84,23 @@ const EMPTY = 'memory/empty'
 // What a review shows of memory, in characters of entry text.
 const REVIEW_MEMORY_MAX = 16_000
 const NEWS_TEXT_MAX = 160
+// How long the automatic reviews wait after a model call the account could not take:
+// retrying sooner meets the same wall. The user's own calls never wait for it.
+export const REVIEW_BACKOFF_MS = 30 * 60_000
+// A model call the account cannot take for now. The LLM layer's own failure classes
+// come first; the rest is what providers say when they refuse a call, since a review
+// only gets the message of a stream that failed.
+const QUOTA_CODES = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'RATE_LIMIT'])
+const QUOTA_TEXT = /\b(?:402|429)\b|rate[\s_-]?limit|insufficient[\s_-]?(?:quota|balance|credits?|funds)|\bquota\b/i
+export function isQuotaError(error) {
+  for (const code of [error?.code, error?.cause?.code]) {
+    if (typeof code === 'string' && QUOTA_CODES.has(code.toUpperCase())) return true
+  }
+  const said = [error?.status, error?.message, error?.cause?.status, error?.cause?.message]
+    .filter(value => typeof value === 'string' || typeof value === 'number')
+    .join(' ')
+  return QUOTA_TEXT.test(said)
+}
 
 // ---------------------------------------------------------------------------
 // Entries and files, as text.
@@ -1497,6 +1514,34 @@ export function install(rt) {
     return await memoryView(panelBody(panel))
   }
 
+  // The whole memory of one place, gone: MEMORY.md emptied and every topic file
+  // removed, as the one change the write-ahead record can finish. The files are read
+  // first, so one that cannot be read stops the wipe instead of being written over.
+  // Only the user asks for it, in the Memory Bank; no Bot has a tool for it.
+  function clearScope({ scope, actor }) {
+    return queued(async () => {
+      await recoverPending()
+      writable(scope, actor)
+      const files = loadScope(scope)
+      const steps = files.map(file => (file.topic === undefined ? writeStep(file.path, EMPTY_MAIN) : removeStep(file.path)))
+      await publish({
+        op: 'clear',
+        scope: scopeKey(scope),
+        steps,
+        // The names of what went, not their text: the record of a change holds its row
+        // too, and a memory at its limits would not fit in it.
+        row: { op: 'clear', scope: scopeKey(scope), file: MAIN, ...actorOf(actor), removed: files.map(file => file.file) },
+      })
+    })
+  }
+
+  async function memoryClear(body) {
+    const panel = panelOf(body)
+    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
+    await clearScope({ scope, actor: USER })
+    return await memoryView(panelBody(panel))
+  }
+
   // ---------------------------------------------------------------------------
   // The memory review. When a conversation goes idle, a model reads what is new there
   // and keeps, changes, or removes entries, as a person would after a talk. A Bot's own
@@ -1784,9 +1829,22 @@ export function install(rt) {
   let reviewChain = Promise.resolve()
   let reviewsRunning = 0
   const memoryReviews = () => reviewTimers.size + reviewQueue.size + reviewsRunning
+  // A model account that cannot take a call now refuses the next ones the same way, so
+  // after such a failure nothing is scheduled until the cooldown is over. The turn that
+  // ends after it starts the reviews again, with nothing lost: no place was moved on.
+  let backoffUntil = 0
+  const backingOff = () => Date.now() < backoffUntil
+  function holdReviews(key, error) {
+    backoffUntil = Date.now() + REVIEW_BACKOFF_MS
+    for (const timer of reviewTimers.values()) clearTimeout(timer)
+    reviewTimers.clear()
+    reviewQueue.clear()
+    rt.warn('memory review of %s failed: %s; no automatic review runs for %d minutes', key, error?.message ?? error, REVIEW_BACKOFF_MS / 60_000)
+  }
   // A conversation waits in the line once: a later turn's copy of a group log joins
   // the one that already waits.
   function queueReview(seen) {
+    if (backingOff()) return
     const prior = reviewQueue.get(seen.key)
     if (prior !== undefined) {
       if (seen.room !== undefined) reviewQueue.set(seen.key, { ...seen, room: joinLogs(prior.room, seen.room) })
@@ -1802,7 +1860,8 @@ export function install(rt) {
       try {
         if (rt.readOnly() === undefined) await (waited.roomId === undefined ? reviewChat(waited) : reviewGroup(waited))
       } catch (error) {
-        rt.warn('memory review of %s failed: %s', waited.key, error?.message ?? error)
+        if (isQuotaError(error)) holdReviews(waited.key, error)
+        else rt.warn('memory review of %s failed: %s', waited.key, error?.message ?? error)
       } finally {
         reviewsRunning -= 1
       }
@@ -1841,7 +1900,7 @@ export function install(rt) {
       const started = turnOwners.get(id)
       turnOwners.delete(id)
       const seen = reviewOf(id) ?? started
-      if (seen === undefined || !reviewAllowed()) return
+      if (seen === undefined || !reviewAllowed() || backingOff()) return
       const timer = setTimeout(() => {
         reviewTimers.delete(id)
         queueReview(seen)
@@ -1861,6 +1920,7 @@ export function install(rt) {
     if (endpoint === 'memory-ask') return memoryAsk(body)
     if (endpoint === 'memory-forget') return memoryForget(body)
     if (endpoint === 'memory-save') return memorySave(body)
+    if (endpoint === 'memory-clear') return memoryClear(body)
     if (endpoint === 'memory-history') return memoryHistory(body)
     if (endpoint === 'memory-undo') return memoryUndo(body)
     if (endpoint === 'memory-review') return setMemoryReview(body.on !== false)

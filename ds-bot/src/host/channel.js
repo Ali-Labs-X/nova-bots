@@ -419,6 +419,7 @@ export function install(rt) {
         case 'memory-ask':
         case 'memory-forget':
         case 'memory-save':
+        case 'memory-clear':
         case 'memory-history':
         case 'memory-undo':
         case 'memory-review':
