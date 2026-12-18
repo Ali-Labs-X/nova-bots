@@ -1,3 +1,4 @@
+import { cappedMap } from './capped-map.js'
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { currentPart } from './text.js'
@@ -44,7 +45,7 @@ export function modelOf(bot, roster) {
 
 // The thinking levels of one model, `{efforts, defaultEffort?}` or undefined when it
 // has none. The catalog carries them for models Bots use; any other ref asks the host.
-const effortCache = new Map()
+const effortCache = cappedMap(200)
 function useEfforts(served, ref, actions) {
   const [fetched, setFetched] = useState(undefined)
   useEffect(() => {

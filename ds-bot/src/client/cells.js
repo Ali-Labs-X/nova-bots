@@ -1,3 +1,4 @@
+import { cappedMap } from './capped-map.js'
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MarkdownText, writeClipboard } from './dsh-primitives.js'
@@ -172,7 +173,7 @@ function MessageTools({ text, name, sessionId, react, actions, open: tapped }) {
 
 // A Turn's settled thinking time, fetched per count of settled steps: while a turn
 // runs each new settled step refetches; scrolling back to a loaded turn reuses it.
-const thinkingTimes = new Map()
+const thinkingTimes = cappedMap(500)
 function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
   const key = `${sessionId}:${turn}:${settledSteps}`
   const [ms, setMs] = useState(() => thinkingTimes.get(key))
@@ -194,7 +195,7 @@ function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
 // the settled steps too); settled, it shows the turn's exact thinking time if known.
 // A live turn's row moves to the step that reasons now, so whether the reader opened it
 // and where they scrolled is kept per turn (`viewKey`), not per row.
-const rowViews = new Map()
+const rowViews = cappedMap(500)
 export function ThinkingRow({ text, live, at, ms, viewKey }) {
   const box = useRef(null)
   const view = useRef(rowViews.get(viewKey))
