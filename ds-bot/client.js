@@ -4166,6 +4166,26 @@ var SideIcon = lineIcon(["M4.5 4h11A1.5 1.5 0 0 1 17 5.5v6a1.5 1.5 0 0 1-1.5 1.5
 var ChatsIcon = lineIcon(["M3.5 5.5A1.5 1.5 0 0 1 5 4h7a1.5 1.5 0 0 1 1.5 1.5V10A1.5 1.5 0 0 1 12 11.5H8L5 14v-2.5A1.5 1.5 0 0 1 3.5 10z", "M13.5 7.5H15A1.5 1.5 0 0 1 16.5 9v4.5A1.5 1.5 0 0 1 15 15v2l-2.5-2h-3A1.5 1.5 0 0 1 8 13.5V13"]);
 var SETTINGS_ICONS = { general: GearIcon, bots: PeopleIcon, groups: ChatsIcon, usage: GaugeIcon };
 
+// src/client/capped-map.js
+function cappedMap(max) {
+  const map = /* @__PURE__ */ new Map();
+  return {
+    get: (key) => map.get(key),
+    has: (key) => map.has(key),
+    set(key, value) {
+      if (map.has(key)) map.delete(key);
+      map.set(key, value);
+      while (map.size > max) map.delete(map.keys().next().value);
+      return value;
+    },
+    delete: (key) => map.delete(key),
+    values: () => map.values(),
+    get size() {
+      return map.size;
+    }
+  };
+}
+
 // src/client/cell-empty.js
 var import_react4 = require("react");
 var emptied = (slot, gone) => {
@@ -8218,7 +8238,7 @@ function MessageTools({ text, name, sessionId, react, actions, open: tapped }) {
     ), document.body) : null
   );
 }
-var thinkingTimes = /* @__PURE__ */ new Map();
+var thinkingTimes = cappedMap(500);
 function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
   const key = `${sessionId}:${turn}:${settledSteps}`;
   const [ms, setMs] = (0, import_react17.useState)(() => thinkingTimes.get(key));
@@ -8237,7 +8257,7 @@ function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
   }, [key, skip]);
   return ms;
 }
-var rowViews = /* @__PURE__ */ new Map();
+var rowViews = cappedMap(500);
 function ThinkingRow({ text, live, at, ms, viewKey }) {
   const box = (0, import_react17.useRef)(null);
   const view = (0, import_react17.useRef)(rowViews.get(viewKey));
@@ -12617,7 +12637,7 @@ function modelOf(bot, roster) {
   const [provider, ...rest] = ref.split("/");
   return { ref, name: served?.name ?? rest.join("/"), provider: served?.providerName ?? provider, served: served !== void 0 };
 }
-var effortCache = /* @__PURE__ */ new Map();
+var effortCache = cappedMap(200);
 function useEfforts(served, ref, actions) {
   const [fetched, setFetched] = (0, import_react27.useState)(void 0);
   (0, import_react27.useEffect)(() => {
@@ -21039,7 +21059,7 @@ function lineDiff(before, after) {
 
 // src/client/learning-card.js
 var import_react54 = require("react");
-var failedAnswers = /* @__PURE__ */ new Map();
+var failedAnswers = cappedMap(200);
 function ProposalCard({ proposal, initialError = "", onFailure, onResolved, actions }) {
   const [busy, setBusy] = (0, import_react54.useState)(false);
   const [error, setError] = (0, import_react54.useState)(initialError);

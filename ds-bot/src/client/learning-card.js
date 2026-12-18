@@ -1,3 +1,4 @@
+import { cappedMap } from './capped-map.js'
 import { createElement as h, useId, useMemo, useRef, useState } from 'react'
 import { useTurnFacts } from './btw.js'
 import { editLines, lineDiff, proposalPlacement } from './learning-card-model.js'
@@ -6,7 +7,7 @@ import { t } from './i18n.js'
 import { CheckIcon, MemoryIcon, PencilIcon } from './icons.js'
 import { spring, SPRING_TAP } from './motion.js'
 
-const failedAnswers = new Map()
+const failedAnswers = cappedMap(200)
 
 function ProposalCard({ proposal, initialError = '', onFailure, onResolved, actions }) {
   const [busy, setBusy] = useState(false)
