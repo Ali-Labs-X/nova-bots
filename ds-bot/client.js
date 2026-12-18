@@ -113,6 +113,8 @@ var ZH = {
   "Start this chat over. Earlier messages and memory stay saved.": "重新开始这段对话，之前的消息和记忆都会保留。",
   "Stop the work running in this chat": "停止这个对话里正在进行的工作",
   "Stop this Bot": "叫停这个 Bot",
+  "Delete conversation": "删除这段对话",
+  "Click again to delete it for good": "再点一次，彻底删除",
   "Choose the folder to work in": "选择工作文件夹",
   "Open the Memory Bank": "打开记忆库",
   "Fork conversation": "分叉对话",
@@ -1711,8 +1713,12 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     memoryHistory: (id) => call2("memory-history", memoryOf(id)),
     memoryUndo: (id, row) => call2("memory-undo", { ...memoryOf(id), row }),
     clearChat: (id) => after(call2("clear-chat", memoryOf(id))),
+<<<<<<< HEAD
     // A Bot's own chat only: the fork becomes its current part.
     forkChat: (id) => after(call2("fork-chat", { botId: id })),
+=======
+    wipeChat: (id) => after(call2("wipe-chat", memoryOf(id))),
+>>>>>>> origin/dev
     stopChat: (botId) => after(call2("stop-chat", { botId })),
     learningAnswer: (id, approve) => after(call2("learning-answer", { id, approve })),
     openConnectors: () => {
@@ -8478,7 +8484,8 @@ function EarlierUser({ row, actions }) {
     row.images ? (0, import_react17.createElement)("span", { className: "bt-uimages" }, row.images === 1 ? t("1 image") : t("{count} images", { count: row.images })) : null
   ));
 }
-function EarlierParts({ sessionId, roster, actions }) {
+function EarlierParts({ sessionId, roster, actions, closed }) {
+  const [opened, setOpened] = (0, import_react17.useState)(!closed);
   const [view, setView] = (0, import_react17.useState)({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
   const top = (0, import_react17.useRef)(null);
   const busy = (0, import_react17.useRef)(false);
@@ -8517,11 +8524,11 @@ function EarlierParts({ sessionId, roster, actions }) {
     generation.current += 1;
     busy.current = false;
     setView({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
-    load(void 0);
+    if (opened) load(void 0);
     return () => {
       generation.current += 1;
     };
-  }, [sessionId]);
+  }, [sessionId, opened]);
   (0, import_react17.useLayoutEffect)(() => {
     const pending = restore.current;
     restore.current = null;
@@ -8542,6 +8549,13 @@ function EarlierParts({ sessionId, roster, actions }) {
   }));
   const items = [];
   for (const page of view.pages) items.push(...withBtwRows(page.items, page.btw));
+  if (!opened) {
+    return (0, import_react17.createElement)("div", { className: "bt-earlier" }, (0, import_react17.createElement)(
+      "div",
+      { className: "bt-earlier-top" },
+      (0, import_react17.createElement)("button", { type: "button", className: "bt-soft", onClick: () => setOpened(true) }, t("Load earlier"))
+    ));
+  }
   return (0, import_react17.createElement)(
     "div",
     { className: "bt-earlier", role: "feed", "aria-label": t("Earlier messages"), "aria-busy": view.loading },
@@ -8658,7 +8672,7 @@ function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, us
   return unreadOpening ? (0, import_react17.createElement)(import_react17.Fragment, null, (0, import_react17.createElement)("div", { className: "bt-open-new" }, (0, import_react17.createElement)(NewDivider), (0, import_react17.createElement)("div", { className: "bt-time-sep", role: "separator" }, unreadOpening)), body) : body ?? (0, import_react17.createElement)(CellEmpty);
   function triggerBody() {
     if (source.kind === "bot") {
-      if (source.handoff === true) return (0, import_react17.createElement)(EarlierParts, { sessionId, roster, actions });
+      if (source.handoff === true) return (0, import_react17.createElement)(EarlierParts, { key: sessionId, sessionId, roster, actions, closed: source.cleared === true });
       if (source.role === "kickoff" || source.role === "room") return null;
       if (source.role === "secret" || deferred) return null;
       if (source.role === "update") return (0, import_react17.createElement)("div", { className: "bt-event" }, t("Profile updated"));
@@ -11703,7 +11717,10 @@ function commandSource({ roster, actions }) {
     onPick(pick2) {
       if (pick2?.action === "drill") return void 0;
       const command = find(pick2.session.sessionId, `/${pick2?.candidate?.value ?? ""}`);
-      return command && { claim: claimFor(command, pick2.session.sessionId) };
+      if (command === void 0) return void 0;
+      const { sessionId } = pick2.session;
+      void runCommand(command, { roster: roster.getSnapshot(), sessionId, actions }).catch((error) => actions.reportError(error, "command"));
+      return { text: "" };
     },
     matchSpace() {
       return void 0;
@@ -18083,6 +18100,7 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
   }, [menu.x, menu.y, tick]);
+  const [wiping, setWiping] = (0, import_react49.useState)(false);
   if (menu.kind === "agent" || menu.kind === "agent-session") return (0, import_react49.createElement)(AgentMenu, { menu, roster, actions, leaving });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
@@ -18100,6 +18118,7 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       bot ? [t("Rename Bot"), PencilIcon, () => actions.renameBot(bot.id)] : null,
       bot ? [t("Edit Bot"), GearIcon, () => actions.openSettings("bots", bot.id)] : null,
       bot ? [t("Stop this Bot"), StopIcon, () => actions.stopBot(bot.id)] : null,
+      bot ? [wiping ? t("Click again to delete it for good") : t("Delete conversation"), TrashIcon, () => wiping ? actions.wipeChat(bot.id) : setWiping(true), true, true] : null,
       room2 ? [t("Group settings"), GearIcon, () => actions.openSettings("groups", room2.id)] : null,
       room2 ? [t("Rename group"), PencilIcon, () => actions.renameBot(room2.id)] : null,
       bot ? [t("Duplicate"), DuplicateIcon, async () => {
@@ -18123,13 +18142,13 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       import_react49.Fragment,
       { key: index },
       index > 0 ? (0, import_react49.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
-      group.map(([label, Icon, run2, danger]) => (0, import_react49.createElement)("button", {
+      group.map(([label, Icon, run2, danger, keep]) => (0, import_react49.createElement)("button", {
         key: label,
         type: "button",
         role: "menuitem",
         className: danger ? "bt-danger" : void 0,
         onClick: () => {
-          actions.closeMenu();
+          if (keep !== true) actions.closeMenu();
           void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
         }
       }, (0, import_react49.createElement)(Icon), label))

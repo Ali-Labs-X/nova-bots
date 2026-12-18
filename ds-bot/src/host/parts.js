@@ -211,7 +211,7 @@ export function install(rt) {
   const tokensOf = session => measureOf(session)?.totalTokens
   const clock = createClock(config.timeZone)
   // Replacing a handoff must shrink the request, not just create another Session.
-  async function canMakeRoom(agent, carry = []) {
+  async function canMakeRoom(agent, carry = [], bare = false) {
     const session = agent.session
     const messages = session.deriveMessages()
     if (!messages.some(message => message.source?.handoff === true)) return true
@@ -224,7 +224,7 @@ export function install(rt) {
     const text = handoffPackage({
       room,
       segment: { fallback: 'overflow', ...(previous?.note ? { note: previous.note, noteFrom: previous.noteFrom ?? previous.number } : {}) },
-      lines: await handoffLines(agent.id, { budget, group: room !== undefined, number: parts.length }),
+      lines: bare ? { recent: [], earlier: [], unlisted: 0, complete: true } : await handoffLines(agent.id, { budget, group: room !== undefined, number: parts.length }),
       number: parts.length + 1,
       resume: true,
       overflow: true,
@@ -593,8 +593,10 @@ export function install(rt) {
 
   // What the steward decides; a part that cannot be condensed, or a steward that
   // gives no answer, moves on as it always could.
-  async function decide(agent, { midTurn }) {
-    if (engineOf(agent) === undefined) return 'switch'
+  async function decide(agent, { midTurn, hard = true }) {
+    // Below the hard line a part the steward cannot decide on stays as it is: it still
+    // works, and a later check may decide.
+    if (engineOf(agent) === undefined) return hard ? 'switch' : undefined
     try {
       const action = await askSteward(agent, { midTurn })
       if (action !== undefined) return action
@@ -602,7 +604,7 @@ export function install(rt) {
     } catch (error) {
       rt.warn('the context steward failed for %s; moving on to a fresh part: %s', agent.id, error)
     }
-    return 'switch'
+    return hard ? 'switch' : undefined
   }
 
   // Condenses the part through its own backend. `inTurn`: before a step of a running
@@ -655,6 +657,14 @@ export function install(rt) {
       : `${head} It is the note written at the end of part ${segment.noteFrom}, carried over unchanged; anything newer is in the messages below, and read_own_chat finds the rest.)\n\n${segment.note}`
   }
 
+  // Opens a part the user cleared to: it carries nothing, and the chat hangs its
+  // earlier parts on it.
+  const clearedPackage = number => [
+    `[Handoff · part ${number}]`,
+    'The user cleared this chat, so it starts over here with nothing carried over. This message is not from the user.',
+    'Do not go on with earlier work unless the user asks for it. Nothing needs an answer now; wait for the next message.',
+  ].join('\n')
+
   function handoffPackage({ room, self = false, segment, lines, number, resume, overflow, failed, bare, folder }) {
     const where = room === undefined ? 'your own chat with the user'
       : self ? `the group chat "${room.name}"` : `your conversation in the group chat "${room.name}"`
@@ -706,6 +716,7 @@ export function install(rt) {
     ...(resume && job.info ? job.info : { kind: SOURCE_KIND, form: 'relay', role: 'handoff', senderName: 'Nova Bots' }),
     exchangeId: job.info?.exchangeId ?? randomUUID(),
     handoff: true,
+    ...(job.clear ? { cleared: true } : {}),
     ...(resume ? { resume: true } : {}),
     ...(resume && job.joined?.length ? { joined: job.joined } : {}),
   })
@@ -724,6 +735,12 @@ export function install(rt) {
   // 'carried' brought the latest messages along, 'bare' left them out.
   /** @type {Map<string, 'carried'|'bare'>} */
   const rescued = new Map()
+  // How often a Session was switched because a request overflowed. A part that overflows
+  // again and again stops being switched, and the error is the answer.
+  const overflowTries = new Map()
+  const OVERFLOW_TRIES_MAX = 2
+  // Keyed by the Bot (or group) the part belongs to: every switch lands in a new Session.
+  const overflowKey = id => rt.selfOf?.(id) ?? rt.roomOf?.(id)?.id ?? id
   // Parts that have not started a turn yet, with their handoff package's size.
   const freshParts = new Map()
   // Context size where a part started, or where a checkpoint or a failed switch left
@@ -839,10 +856,10 @@ export function install(rt) {
 
   // `hard`: past the hard line or the window, the part moves on even without a note
   // from the model. `folder`: the part moves on because its working folder changed.
-  function startSwitch(agent, { resume = false, carry = [], info, joined, overflow = false, failed, bare = false, folder = false, clear = false, hard = overflow || folder || clear } = {}) {
+  function startSwitch(agent, { resume = false, carry = [], info, joined, overflow = false, failed, bare = false, folder = false, clear = false, wipe = false, hard = overflow || folder || clear } = {}) {
     const place = placeOf(agent.id)
     if (place === undefined || switches.has(agent.id) || readOnly()) return undefined
-    const job = { ...place, carry: [...carry], info, joined, resume, overflow, failed, bare, folder, clear, hard, since: Date.now() }
+    const job = { ...place, carry: [...carry], info, joined, resume, overflow, failed, bare, folder, clear, wipe, hard, since: Date.now() }
     switches.set(agent.id, job)
     job.done = runSwitch(agent, job)
       .catch(error => {
@@ -1019,6 +1036,10 @@ export function install(rt) {
       bot.sessionId = freshId
       // The card's call stays in the old part, so the fresh part shows it in the
       // composer dock, which takes a card without a call.
+      if (job.clear) {
+        delete state.questions[agent.id]
+        if (state.views !== undefined) delete state.views[agent.id]
+      }
       if (state.questions[agent.id] !== undefined) {
         const { callId: _call, ...question } = state.questions[agent.id]
         state.questions[freshId] = question
@@ -1030,6 +1051,8 @@ export function install(rt) {
         delete state.views[agent.id]
       }
     }
+    // Posts from before the clear are not news to the members' fresh conversations.
+    if (job.clear && room !== undefined) room.clearedSeq = room.seq ?? 0
     await rt.save()
     // A model the user picked until now went to the earlier part, which was still the
     // Bot's; from here on a change goes to the fresh one.
@@ -1053,14 +1076,16 @@ export function install(rt) {
         folderRetry.set(freshId, Date.now() + FOLDER_RETRY_MS)
         rt.warn('the fresh part of %s did not start in %s; it works in %s', name, intended, cwd)
       }
-      const text = handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, failed: job.failed, bare: job.bare, folder })
-      if (!job.clear) {
-        freshParts.set(freshId, estimateTokens(text))
-        fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
-      }
+      const text = job.clear
+        ? clearedPackage(number + 1)
+        : handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, failed: job.failed, bare: job.bare, folder })
+      freshParts.set(freshId, estimateTokens(text))
+      fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
       await ctx.sessions.flush(fresh.session)
       carry.push(...job.carry.splice(0))
-      if (job.stopped) {
+      // A switch the user stopped, or one that deletes the conversation, hands nothing on:
+      // what it held is dropped.
+      if (job.stopped || job.wipe) {
         for (const message of held) agent.inbox.remove(message.id)
         return
       }
@@ -1225,19 +1250,57 @@ export function install(rt) {
   // The user starts a chat over: fresh parts with nothing carried into them, for a Bot's own
   // chat or for a group and every member's conversation there. The earlier parts stay
   // readable, as after every other switch, and memory is not touched.
-  async function clearChat({ botId, roomId }) {
+  // How long a clear waits for the work it stopped to end before it gives up.
+  const CLEAR_SETTLE_MS = 5_000
+
+  // A deleted conversation leaves nothing the Bot can read back: its earlier parts, the
+  // cards it waited on, and a group's transcript and inbox all go.
+  async function wipeAfter(room, owner, ids) {
+    const now = room === undefined ? rt.chatOf(owner.id) : rt.sessionOfRoom(room)
+    for (const id of [...ids, now]) {
+      if (id === undefined) continue
+      delete state.questions[id]
+      if (state.views !== undefined) delete state.views[id]
+    }
+    if (room !== undefined) {
+      room.log = []
+      room.seq = 0
+      room.seen = {}
+      delete room.clearedSeq
+      room.parts = []
+      room.segments = {}
+      rt.roomInbox?.delete(room.id)
+    } else {
+      owner.segments = []
+    }
+    await rt.save()
+  }
+
+  async function clearChat({ botId, roomId, wipe = false }) {
     const room = roomId === undefined ? undefined : rt.roomOf(roomId)
     const owner = room ?? (roomId === undefined ? rt.botOf(botId) : undefined)
     if (owner === undefined) throw Object.assign(new Error('Unknown chat'), { code: 'bot/not-found' })
     const ids = room === undefined ? [rt.chatOf(owner.id)]
       : [rt.sessionOfRoom(room), ...room.members.map(id => room.sessions?.[id])].filter(Boolean)
     const agents = await Promise.all(ids.map(id => rt.resolveAgent(id)))
-    if ((room !== undefined && rt.roomBusy(room.id)) || agents.some(agent => agent.status !== 'idle' || switches.has(agent.id))) {
-      throw Object.assign(new Error(`${owner.name} is working. Stop it or wait, then clear the chat.`), { code: 'bot/busy' })
+    const busy = () => (room !== undefined && rt.roomBusy(room.id)) || agents.some(agent => agent.status !== 'idle' || switches.has(agent.id))
+    if (busy()) {
+      // A clear is a stop as well: the work is ended, and the chat is cleared once it has.
+      if (room !== undefined) await rt.stopRoomWork?.(room.id)
+      else await rt.stopChat?.(owner.id)
+      for (const id of ids) if (switches.has(id)) abandonSwitch(id)
+      const deadline = Date.now() + CLEAR_SETTLE_MS
+      while (busy() && Date.now() < deadline) {
+        await Promise.all(agents.map(agent => Promise.resolve(agent.whenIdle?.()).catch(() => {})))
+        if (!busy()) break
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      if (busy()) throw Object.assign(new Error(`${owner.name} is working. Stop it or wait, then clear the chat.`), { code: 'bot/busy' })
     }
-    const jobs = agents.map(agent => startSwitch(agent, { clear: true }))
+    const jobs = agents.map(agent => startSwitch(agent, { clear: true, ...(wipe ? { wipe: true } : {}) }))
     await Promise.all(jobs.map(job => job?.done))
     if (jobs.some(job => job?.moved !== true)) throw new Error(`The chat with ${owner.name} could not be cleared`)
+    if (wipe) await wipeAfter(room, owner, ids)
     return { sessionId: room === undefined ? rt.chatOf(owner.id) : rt.sessionOfRoom(room) }
   }
 
@@ -1260,10 +1323,19 @@ export function install(rt) {
     if (payload.failure?.code !== OVERFLOW || payload.signal?.aborted) return next()
     await rt.load()
     const { agent } = payload
-    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly() || !await canMakeRoom(agent)) return next()
+    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly()) return next()
+    if ((overflowTries.get(overflowKey(agent.id)) ?? 0) >= OVERFLOW_TRIES_MAX) return next()
+    // A package that is not smaller than the history it replaces is tried bare: without
+    // the recent messages, which always is.
+    let bare = false
+    if (!await canMakeRoom(agent)) {
+      if (!await canMakeRoom(agent, [], true)) return next()
+      bare = true
+    }
     const entry = rt.liveOf(agent.id)
     entry.switched = true
-    startSwitch(agent, { resume: true, info: entry.info, joined: [...(entry.joined ?? [])], overflow: true })
+    overflowTries.set(overflowKey(agent.id), (overflowTries.get(overflowKey(agent.id)) ?? 0) + 1)
+    startSwitch(agent, { resume: true, info: entry.info, joined: [...(entry.joined ?? [])], overflow: true, ...(bare ? { bare: true } : {}) })
     return undefined
   }, { prepend: true })
 
@@ -1272,7 +1344,10 @@ export function install(rt) {
   // past it.
   async function checkContext(agent) {
     if (switches.has(agent.id) || freshParts.has(agent.id) || checking.has(agent.id) || readOnly()) return
-    if (lastTurnEnd(agent)?.data?.reason?.kind === 'error') return
+    // A part whose last turn failed is left alone, unless the failure is the very thing
+    // this check exists for: the context that overflowed, or an image it could not offload.
+    const ended = lastTurnEnd(agent)?.data?.reason
+    if (ended?.kind === 'error' && ended.error?.code !== OVERFLOW && !STUCK_CODES.includes(ended.error?.code)) return
     const lines = await contextLines(agent.session)
     const tokens = tokensOf(agent.session)
     if (lines === undefined || tokens === undefined || tokens < lines.check || !grown(agent.id, tokens, lines)) return
@@ -1280,13 +1355,19 @@ export function install(rt) {
     if (!hard && Date.now() < (noteFailures.get(agent.id)?.until ?? 0)) return
     checking.add(agent.id)
     try {
-      if (await decide(agent, { midTurn: false }) === 'compact') {
+      const action = await decide(agent, { midTurn: false, hard })
+      if (action === 'compact') {
         const condensed = await condense(agent, lines, { inTurn: false })
         if (condensed !== false) return
       }
+      if (action === undefined && !hard) return
       if (switches.has(agent.id)) return
-      if (!await canMakeRoom(agent)) return
-      startSwitch(agent, { hard: (tokensOf(agent.session) ?? tokens) >= lines.hard })
+      let bare = false
+      if (!await canMakeRoom(agent)) {
+        if (!await canMakeRoom(agent, [], true)) return
+        bare = true
+      }
+      startSwitch(agent, { hard: (tokensOf(agent.session) ?? tokens) >= lines.hard, ...(bare ? { bare: true } : {}) })
     } finally {
       checking.delete(agent.id)
     }
@@ -1303,9 +1384,13 @@ export function install(rt) {
   }
 
   function releaseRescued(agent) {
-    if (!rescued.has(agent.id)) return
+    const key = overflowKey(agent.id)
+    if (!rescued.has(agent.id) && !overflowTries.has(key)) return
     const end = lastTurnEnd(agent)
-    if (end !== undefined && end.data?.reason?.kind !== 'error') rescued.delete(agent.id)
+    if (end !== undefined && end.data?.reason?.kind !== 'error') {
+      rescued.delete(agent.id)
+      overflowTries.delete(key)
+    }
   }
 
   ctx.effect(() => {

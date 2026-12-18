@@ -68,7 +68,11 @@ export function commandSource({ roster, actions }) {
     onPick(pick) {
       if (pick?.action === 'drill') return undefined
       const command = find(pick.session.sessionId, `/${pick?.candidate?.value ?? ''}`)
-      return command && { claim: claimFor(command, pick.session.sessionId) }
+      if (command === undefined) return undefined
+      // A command takes no text, so picking it runs it; the empty text takes the typed token away.
+      const { sessionId } = pick.session
+      void runCommand(command, { roster: roster.getSnapshot(), sessionId, actions }).catch(error => actions.reportError(error, 'command'))
+      return { text: '' }
     },
     matchSpace() { return undefined },
     async matchEnter(session, line) {

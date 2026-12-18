@@ -459,6 +459,9 @@ export function install(rt) {
         case 'clear-chat':
           await rt.load()
           return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId }))
+        case 'wipe-chat':
+          await rt.load()
+          return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId, wipe: true }))
         case 'fork-chat':
           await rt.load()
           return ok(await forkChat(String(body.botId ?? '')))

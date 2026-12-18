@@ -89,7 +89,7 @@ async function start({ fail = {}, services = {}, home: reuse } = {}) {
           calls.push(['send', message, target, wakeup])
           persist(agents)
         },
-        cancel() {},
+        cancel() { this.status = 'idle' },
         async whenIdle() {},
         async runMaintenance(fn) { return fn(AbortSignal.timeout(60_000)) },
         inbox: {
@@ -396,4 +396,39 @@ test('a state write that fails as a switch ends is warned about, not left unhand
   await until(() => host.warnings.some(line => line.includes('did not finish') && line.includes('disk full')))
   await settle()
   assert.deepEqual(unhandled, [])
+})
+
+test('a cleared chat starts over with no cards and nothing carried, and its earlier part is kept', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  host.rt.state.questions.b = { id: 'q', callId: 'c', questions: [] }
+  host.rt.state.views = { b: { id: 'v', callId: 'c' } }
+  const result = await host.call('clear-chat', { botId: 'b' })
+  assert.equal(result.ok, true)
+  const { bots, questions, views } = host.state()
+  assert.equal(bots.b.sessionId, result.value.sessionId)
+  assert.deepEqual(bots.b.segments.map(part => [part.sessionId, part.fallback]), [['b', 'cleared']])
+  assert.deepEqual([questions, views], [{}, {}])
+  const [[kind, message]] = host.agentOf(result.value.sessionId).calls
+  assert.equal(kind, 'followup')
+  assert.deepEqual([message.source.handoff, message.source.cleared], [true, true])
+  assert.doesNotMatch(text(message), /## /)
+})
+
+test('a busy chat is stopped and then cleared', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  host.agentOf('b').status = 'running'
+  const result = await host.call('clear-chat', { botId: 'b' })
+  assert.equal(result.ok, true)
+  assert.equal(host.created.length, 1)
+})
+
+test('a deleted conversation leaves no earlier part behind', async (t) => {
+  const host = await start()
+  t.after(() => host.stop())
+  assert.equal((await host.call('clear-chat', { botId: 'b' })).ok, true)
+  assert.equal(host.state().bots.b.segments.length, 1, 'the first clear keeps the earlier part')
+  assert.equal((await host.call('wipe-chat', { botId: 'b' })).ok, true)
+  assert.deepEqual(host.state().bots.b.segments, [], 'a delete leaves nothing to read back')
 })
