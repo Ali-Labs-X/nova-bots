@@ -1507,5 +1507,5 @@ export function install(rt) {
     return { sessionId: parts.at(-1).sessionId, ...(await partPage(parts, index, cursor)) }
   }
 
-  Object.assign(rt, { clock, partsOf, historyEntry, partLines, noteText, earlierPage, chatPage, displayItems, followFolder, clearChat, heldBack, switchJobs: () => switches.values(), isSwitching: sessionId => switches.has(sessionId), abandonSwitch })
+  Object.assign(rt, { clock, partsOf, historyEntry, partLines, noteText, earlierPage, chatPage, displayItems, followFolder, clearChat, heldBack, switchJobs: () => switches.values(), isSwitching: sessionId => switches.has(sessionId), abandonSwitch, freshRoute, selectRoute })
 }

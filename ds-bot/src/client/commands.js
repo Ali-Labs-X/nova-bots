@@ -10,6 +10,8 @@ const COMMANDS = [
   { name: 'stop', groups: true, hint: () => t('Stop the work running in this chat'), run: (id, actions, group) => (group ? actions.stopRoomWork(id) : actions.stopChat(id)) },
   { name: 'folder', groups: true, hint: () => t('Choose the folder to work in'), run: (id, actions) => actions.openFolder(id) },
   { name: 'memory', groups: true, hint: () => t('Open the Memory Bank'), run: (id, actions) => actions.openMemoryBank(id) },
+  // A Bot's own chat only: a group chat's conversation is its own Session.
+  { name: 'fork', hint: () => t('Fork this chat from its last finished turn. Earlier messages stay saved.'), run: (id, actions) => actions.forkChat(id) },
 ]
 
 // The Bot or group a Session belongs to.

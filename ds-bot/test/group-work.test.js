@@ -31,6 +31,7 @@ async function start(t, room, services, extraRooms, bots, llm) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-work-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify(seed(room, extraRooms, bots)))
   const selected = []
+  const forked = []
   const ctx = fakeContext({ services })
   const agents = new Map()
   const agentOf = (sessionId) => {
@@ -51,14 +52,19 @@ async function start(t, room, services, extraRooms, bots, llm) {
         },
       }
       const keep = list => message => { calls.push(message); list.push(message) }
-      agents.set(sessionId, { session: { id: sessionId }, calls, cancelled, inbox, followup: keep(held), steer: keep(nextStep), cancel(reason) { cancelled.push(reason) } })
+      agents.set(sessionId, { session: { id: sessionId, requestHeader: () => undefined }, calls, cancelled, inbox, followup: keep(held), steer: keep(nextStep), cancel(reason) { cancelled.push(reason) } })
     }
     return agents.get(sessionId)
   }
   Object.assign(ctx, {
     llm: llm ?? { listProviders: () => [], listModels: async () => [], resolveModelInfo: async () => ({}) },
     workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async path => ({ id: 'w1', path }), archiveSession: async () => {} },
-    sessionController: { create: async () => ({ sessionId: 's1' }), resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }), selectModel: async (request) => { selected.push(request) } },
+    sessionController: {
+      create: async () => ({ sessionId: 's1' }),
+      resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }),
+      selectModel: async (request) => { selected.push(request) },
+      fork: async (request) => { forked.push(request); return { sessionId: `fork-${forked.length}` } },
+    },
     sessionTitle: { rename: async () => {} },
     sessions: { flush: async () => {} },
   })
@@ -111,7 +117,7 @@ async function start(t, room, services, extraRooms, bots, llm) {
     return { content: post.content, source: post.source }
   }
   await tool('list_bots', {}, 'a')
-  return { home, ctx, agentOf, emit, tool, call, begin, finish, round, say, takePost, selected }
+  return { home, ctx, agentOf, emit, tool, call, begin, finish, round, say, takePost, selected, forked }
 }
 
 const settle = async (check) => {
@@ -1527,4 +1533,76 @@ test('a turn the user stopped drops what still waits for it', async (t) => {
   // The user stops it: nothing it held is left for the driver to wake for.
   host.emit('b', 'turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
   await settle(() => agent.inbox.nextTurn.length === 0)
+})
+
+// #80: the user forks a Bot's own chat. The runtime cuts the child from the last
+// finished turn; the child is the Bot's chat from then on, and the Session it was cut
+// from stays an earlier part of it.
+test('forking a Bot chat makes the child its current part and keeps the old Session as an earlier one', async (t) => {
+  const host = await start(t)
+  host.agentOf('a').status = 'idle'
+  const forked = await host.call('fork-chat', { botId: 'a' })
+  assert.deepEqual(forked, { ok: true, value: { sessionId: 'fork-1' } })
+  assert.deepEqual(host.forked, [{ sessionId: 'a' }])
+  const saved = JSON.parse(readFileSync(join(host.home, 'state.json'), 'utf8')).bots.a
+  assert.equal(saved.sessionId, 'fork-1')
+  assert.deepEqual(saved.segments.map(segment => segment.sessionId), ['a'])
+  assert.equal(typeof saved.segments[0].endedAt, 'number')
+  // The indexes follow the save: the child speaks for the Bot, the old Session is its past.
+  assert.equal(rt.chatOf('a'), 'fork-1')
+  assert.equal(rt.selfOf('fork-1'), 'a')
+  assert.deepEqual(rt.pastOwners.get('a'), { botId: 'a' })
+  const { value } = await host.call('state', {})
+  const bot = value.bots.find(entry => entry.id === 'a')
+  assert.deepEqual([bot.sessionId, bot.parts], ['fork-1', ['a']])
+})
+
+test('a Bot whose turn runs is not forked, and nothing changes', async (t) => {
+  const host = await start(t)
+  host.agentOf('a').status = 'running'
+  const refused = await host.call('fork-chat', { botId: 'a' })
+  assert.deepEqual([refused.ok, refused.error.code], [false, 'bot/busy'])
+  assert.match(refused.error.message, /is working/)
+  assert.deepEqual(host.forked, [])
+  const saved = JSON.parse(readFileSync(join(host.home, 'state.json'), 'utf8')).bots.a
+  assert.deepEqual([saved.sessionId, saved.segments], ['a', undefined])
+})
+
+test('a fork waits for a part switch in flight', async (t) => {
+  const host = await start(t)
+  host.agentOf('a').status = 'idle'
+  rt.isSwitching = () => true
+  const refused = await host.call('fork-chat', { botId: 'a' })
+  assert.deepEqual([refused.ok, refused.error.code], [false, 'bot/busy'])
+  assert.deepEqual(host.forked, [])
+})
+
+test('a forked chat runs on the Bot\'s own model and thinking level', async (t) => {
+  const llm = {
+    listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
+    listModels: async () => [{ id: 'v4-flash', name: 'v4-flash', inputModalities: ['text'] }],
+    resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }),
+  }
+  const host = await start(t, undefined, undefined, undefined, { a: { model: 'deepseek/v4-flash', effort: 'low' } }, llm)
+  host.agentOf('a').status = 'idle'
+  const forked = await host.call('fork-chat', { botId: 'a' })
+  assert.deepEqual(forked, { ok: true, value: { sessionId: 'fork-1' } })
+  // The runtime makes the child on Nova's default; the Bot's own route is applied to it.
+  assert.deepEqual(host.selected, [{ sessionId: 'fork-1', provider: 'deepseek', model: 'v4-flash', reasoningEffort: 'low' }])
+})
+
+test('a fork moves the Bot\'s scheduled tasks to the child', async (t) => {
+  const created = []
+  const deleted = []
+  const schedule = {
+    effect: () => {},
+    list: async ({ sessionId }) => (sessionId === 'a' ? [{ id: 't1', title: 'Standup', prompt: 'Summarize the day', kind: 'daily', time: '09:00', timeZone: 'UTC' }] : []),
+    create: async (sessionId, request) => { created.push([sessionId, request]) },
+    delete: async ({ sessionId, id }) => { deleted.push([sessionId, id]) },
+  }
+  const host = await start(t, undefined, { schedule })
+  host.agentOf('a').status = 'idle'
+  await host.call('fork-chat', { botId: 'a' })
+  assert.deepEqual(created, [['fork-1', { title: 'Standup', prompt: 'Summarize the day', daily: { time: '09:00', time_zone: 'UTC' } }]])
+  assert.deepEqual(deleted, [['a', 't1']])
 })
