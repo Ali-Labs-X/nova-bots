@@ -1515,3 +1515,16 @@ test('stopping a Bot ends its turn in every group it belongs to, and its own cha
   // A Bot that is not on the team is left alone.
   assert.deepEqual((await host.call('stop-bot', { botId: 'zzz' })).value, false)
 })
+
+test('a turn the user stopped drops what still waits for it', async (t) => {
+  const host = await start(t)
+  const agent = host.agentOf('b')
+  // A turn that runs, and one more message that arrives while it runs.
+  agent.followup({ id: 'm1', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+  host.begin('b')
+  agent.followup({ id: 'm2', content: [{ type: 'text', text: 'still to do' }], source: { kind: 'user' } })
+  assert.equal(agent.inbox.nextTurn.length, 1)
+  // The user stops it: nothing it held is left for the driver to wake for.
+  host.emit('b', 'turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await settle(() => agent.inbox.nextTurn.length === 0)
+})
