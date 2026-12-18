@@ -11,7 +11,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { readBody } from './http.mjs'
+import { rateKey, readBody } from './http.mjs'
 
 const ADMIN_TOKEN = process.env.NOVA_ADMIN_TOKEN ?? ''
 const ENGINE = process.env.NOVA_ENGINE_URL ?? 'http://127.0.0.1:13083'
@@ -347,11 +347,20 @@ const deleteUser = async (req, res, ctx, id, ip) => {
 
 export const handleAdmin = async (req, res, path, ctx) => {
   const { auth, clientIp } = ctx
+  const ip = clientIp(req)
+  const key = `admin:${rateKey(ip)}`
   if (!authorised(req)) {
+    // Only a wrong token counts, so a console that mistypes once is not locked out;
+    // a right one clears the count. Every attempt is written down.
+    const limit = auth.rateLimit(key)
+    await auth.audit({ action: 'admin-auth-failed', ok: false, ip, detail: { path } })
+    if (!limit.allowed) {
+      return json(res, 429, { detail: { code: 'too_many_attempts', message: `Too many attempts. Try again in ${limit.retryAfter} seconds.` } })
+    }
     return json(res, 401, { detail: { message: 'Not authorised.' } })
   }
+  auth.clearRateLimit(key)
 
-  const ip = clientIp(req)
   const rest = path.startsWith(PREFIX) ? path.slice(PREFIX.length) : ''
 
   if (rest === 'overview' && req.method === 'GET') return overview(res, auth)
