@@ -211,7 +211,7 @@ export function install(rt) {
   const tokensOf = session => measureOf(session)?.totalTokens
   const clock = createClock(config.timeZone)
   // Replacing a handoff must shrink the request, not just create another Session.
-  async function canMakeRoom(agent, carry = []) {
+  async function canMakeRoom(agent, carry = [], bare = false) {
     const session = agent.session
     const messages = session.deriveMessages()
     if (!messages.some(message => message.source?.handoff === true)) return true
@@ -224,7 +224,7 @@ export function install(rt) {
     const text = handoffPackage({
       room,
       segment: { fallback: 'overflow', ...(previous?.note ? { note: previous.note, noteFrom: previous.noteFrom ?? previous.number } : {}) },
-      lines: await handoffLines(agent.id, { budget, group: room !== undefined, number: parts.length }),
+      lines: bare ? { recent: [], earlier: [], unlisted: 0, complete: true } : await handoffLines(agent.id, { budget, group: room !== undefined, number: parts.length }),
       number: parts.length + 1,
       resume: true,
       overflow: true,
@@ -593,8 +593,10 @@ export function install(rt) {
 
   // What the steward decides; a part that cannot be condensed, or a steward that
   // gives no answer, moves on as it always could.
-  async function decide(agent, { midTurn }) {
-    if (engineOf(agent) === undefined) return 'switch'
+  async function decide(agent, { midTurn, hard = true }) {
+    // Below the hard line a part the steward cannot decide on stays as it is: it still
+    // works, and a later check may decide.
+    if (engineOf(agent) === undefined) return hard ? 'switch' : undefined
     try {
       const action = await askSteward(agent, { midTurn })
       if (action !== undefined) return action
@@ -602,7 +604,7 @@ export function install(rt) {
     } catch (error) {
       rt.warn('the context steward failed for %s; moving on to a fresh part: %s', agent.id, error)
     }
-    return 'switch'
+    return hard ? 'switch' : undefined
   }
 
   // Condenses the part through its own backend. `inTurn`: before a step of a running
@@ -733,6 +735,12 @@ export function install(rt) {
   // 'carried' brought the latest messages along, 'bare' left them out.
   /** @type {Map<string, 'carried'|'bare'>} */
   const rescued = new Map()
+  // How often a Session was switched because a request overflowed. A part that overflows
+  // again and again stops being switched, and the error is the answer.
+  const overflowTries = new Map()
+  const OVERFLOW_TRIES_MAX = 2
+  // Keyed by the Bot (or group) the part belongs to: every switch lands in a new Session.
+  const overflowKey = id => rt.selfOf?.(id) ?? rt.roomOf?.(id)?.id ?? id
   // Parts that have not started a turn yet, with their handoff package's size.
   const freshParts = new Map()
   // Context size where a part started, or where a checkpoint or a failed switch left
@@ -1315,10 +1323,19 @@ export function install(rt) {
     if (payload.failure?.code !== OVERFLOW || payload.signal?.aborted) return next()
     await rt.load()
     const { agent } = payload
-    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly() || !await canMakeRoom(agent)) return next()
+    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly()) return next()
+    if ((overflowTries.get(overflowKey(agent.id)) ?? 0) >= OVERFLOW_TRIES_MAX) return next()
+    // A package that is not smaller than the history it replaces is tried bare: without
+    // the recent messages, which always is.
+    let bare = false
+    if (!await canMakeRoom(agent)) {
+      if (!await canMakeRoom(agent, [], true)) return next()
+      bare = true
+    }
     const entry = rt.liveOf(agent.id)
     entry.switched = true
-    startSwitch(agent, { resume: true, info: entry.info, joined: [...(entry.joined ?? [])], overflow: true })
+    overflowTries.set(overflowKey(agent.id), (overflowTries.get(overflowKey(agent.id)) ?? 0) + 1)
+    startSwitch(agent, { resume: true, info: entry.info, joined: [...(entry.joined ?? [])], overflow: true, ...(bare ? { bare: true } : {}) })
     return undefined
   }, { prepend: true })
 
@@ -1327,7 +1344,10 @@ export function install(rt) {
   // past it.
   async function checkContext(agent) {
     if (switches.has(agent.id) || freshParts.has(agent.id) || checking.has(agent.id) || readOnly()) return
-    if (lastTurnEnd(agent)?.data?.reason?.kind === 'error') return
+    // A part whose last turn failed is left alone, unless the failure is the very thing
+    // this check exists for: the context that overflowed, or an image it could not offload.
+    const ended = lastTurnEnd(agent)?.data?.reason
+    if (ended?.kind === 'error' && ended.error?.code !== OVERFLOW && !STUCK_CODES.includes(ended.error?.code)) return
     const lines = await contextLines(agent.session)
     const tokens = tokensOf(agent.session)
     if (lines === undefined || tokens === undefined || tokens < lines.check || !grown(agent.id, tokens, lines)) return
@@ -1335,13 +1355,19 @@ export function install(rt) {
     if (!hard && Date.now() < (noteFailures.get(agent.id)?.until ?? 0)) return
     checking.add(agent.id)
     try {
-      if (await decide(agent, { midTurn: false }) === 'compact') {
+      const action = await decide(agent, { midTurn: false, hard })
+      if (action === 'compact') {
         const condensed = await condense(agent, lines, { inTurn: false })
         if (condensed !== false) return
       }
+      if (action === undefined && !hard) return
       if (switches.has(agent.id)) return
-      if (!await canMakeRoom(agent)) return
-      startSwitch(agent, { hard: (tokensOf(agent.session) ?? tokens) >= lines.hard })
+      let bare = false
+      if (!await canMakeRoom(agent)) {
+        if (!await canMakeRoom(agent, [], true)) return
+        bare = true
+      }
+      startSwitch(agent, { hard: (tokensOf(agent.session) ?? tokens) >= lines.hard, ...(bare ? { bare: true } : {}) })
     } finally {
       checking.delete(agent.id)
     }
@@ -1358,9 +1384,13 @@ export function install(rt) {
   }
 
   function releaseRescued(agent) {
-    if (!rescued.has(agent.id)) return
+    const key = overflowKey(agent.id)
+    if (!rescued.has(agent.id) && !overflowTries.has(key)) return
     const end = lastTurnEnd(agent)
-    if (end !== undefined && end.data?.reason?.kind !== 'error') rescued.delete(agent.id)
+    if (end !== undefined && end.data?.reason?.kind !== 'error') {
+      rescued.delete(agent.id)
+      overflowTries.delete(key)
+    }
   }
 
   ctx.effect(() => {
