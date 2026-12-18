@@ -1713,12 +1713,9 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     memoryHistory: (id) => call2("memory-history", memoryOf(id)),
     memoryUndo: (id, row) => call2("memory-undo", { ...memoryOf(id), row }),
     clearChat: (id) => after(call2("clear-chat", memoryOf(id))),
-<<<<<<< HEAD
+    wipeChat: (id) => after(call2("wipe-chat", memoryOf(id))),
     // A Bot's own chat only: the fork becomes its current part.
     forkChat: (id) => after(call2("fork-chat", { botId: id })),
-=======
-    wipeChat: (id) => after(call2("wipe-chat", memoryOf(id))),
->>>>>>> origin/dev
     stopChat: (botId) => after(call2("stop-chat", { botId })),
     learningAnswer: (id, approve) => after(call2("learning-answer", { id, approve })),
     openConnectors: () => {
