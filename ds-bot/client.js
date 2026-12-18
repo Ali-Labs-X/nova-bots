@@ -113,8 +113,12 @@ var ZH = {
   "Start this chat over. Earlier messages and memory stay saved.": "重新开始这段对话，之前的消息和记忆都会保留。",
   "Stop the work running in this chat": "停止这个对话里正在进行的工作",
   "Stop this Bot": "叫停这个 Bot",
+  "Delete conversation": "删除这段对话",
+  "Click again to delete it for good": "再点一次，彻底删除",
   "Choose the folder to work in": "选择工作文件夹",
   "Open the Memory Bank": "打开记忆库",
+  "Fork conversation": "分叉对话",
+  "Fork this chat from its last finished turn. Earlier messages stay saved.": "从最近一轮已完成的对话分叉，之前的消息都会保留。",
   "/{name} takes no text or attachments.": "/{name} 不接受文字或附件。",
   "Memory Bank": "记忆库",
   "Automatic memory review": "自动记忆整理",
@@ -1177,6 +1181,7 @@ var HOST_ERRORS = [
   [/^"(.+)" stands for the user in a chat, so it cannot be a Bot name$/, "「$1」在对话里表示用户本人，不能用作 Bot 名字"],
   [/^Another group chat is already called "(.+)"$/, "已经有叫「$1」的群聊了"],
   [/^A group chat holds at most (\d+) Bots$/, "一个群聊最多 $1 个 Bot"],
+  [/^(.+) is working\. Stop it or wait, then fork the chat\.$/, "$1 正在工作。请先叫停它或等它完成，再分叉对话。"],
   [/^Reply mode must be one of (.+)$/, "回复模式只能是 $1"],
   [/^Only the user, a Main Bot, or the admin of "(.+)" can change it$/, "只有你、主 Bot 或「$1」的管理员可以修改"],
   [/^A key must have at least (\d+) characters$/, "密钥至少 $1 个字符"],
@@ -1711,6 +1716,9 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     memoryHistory: (id) => call2("memory-history", memoryOf(id)),
     memoryUndo: (id, row) => call2("memory-undo", { ...memoryOf(id), row }),
     clearChat: (id) => after(call2("clear-chat", memoryOf(id))),
+    wipeChat: (id) => after(call2("wipe-chat", memoryOf(id))),
+    // A Bot's own chat only: the fork becomes its current part.
+    forkChat: (id) => after(call2("fork-chat", { botId: id })),
     stopChat: (botId) => after(call2("stop-chat", { botId })),
     learningAnswer: (id, approve) => after(call2("learning-answer", { id, approve })),
     openConnectors: () => {
@@ -4149,6 +4157,7 @@ var CopyIcon = lineIcon(["M8.5 7h6A1.5 1.5 0 0 1 16 8.5v6a1.5 1.5 0 0 1-1.5 1.5h
 var HideIcon = lineIcon(["M3 3l14 14", "M8.6 5.2A7.6 7.6 0 0 1 10 5c4.5 0 7 5 7 5a12.6 12.6 0 0 1-2 2.6M12.2 14.5A6.8 6.8 0 0 1 10 15c-4.5 0-7-5-7-5a12.4 12.4 0 0 1 3-3.4", "M8.5 8.5a2 2 0 0 0 3 3"]);
 var TrashIcon = lineIcon(["M3.5 5.5h13", "M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5", "M5 5.5l.7 10A1.5 1.5 0 0 0 7.2 17h5.6a1.5 1.5 0 0 0 1.5-1.5l.7-10", "M8.5 9v4.5M11.5 9v4.5"]);
 var DuplicateIcon = lineIcon(["M7 7h8.5v9.5H7z", "M4.5 13V3.5H13", "M11.25 9.5v4.5M9 11.75h4.5"]);
+var ForkIcon = lineIcon(["M6 6a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z", "M6 17a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z", "M14 6.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z", "M6 6v8", "M6 12c0-2.5 8-2 8-5.5"]);
 var SlidersIcon = lineIcon(["M4 6.5h5M12.5 6.5H16M4 13.5h4M11.5 13.5H16", "M10.5 4.5v4M9.5 11.5v4"]);
 var MemoryIcon = lineIcon(["M5.5 3.5h8A1.5 1.5 0 0 1 15 5v10a1.5 1.5 0 0 1-1.5 1.5h-8z", "M5.5 3.5v13", "M8.5 7.5h3.5M8.5 10.5h2.5", "M12 3.5v4l1-.8 1 .8"]);
 var TerminalIcon = lineIcon(["M4.5 4h11A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4z", "M6.5 8l2.5 2.5L6.5 13", "M11 13h3.5"]);
@@ -11659,7 +11668,9 @@ var COMMANDS = [
   { name: "clear", groups: true, hint: () => t("Start this chat over. Earlier messages and memory stay saved."), run: (id, actions) => actions.clearChat(id) },
   { name: "stop", groups: true, hint: () => t("Stop the work running in this chat"), run: (id, actions, group) => group ? actions.stopRoomWork(id) : actions.stopChat(id) },
   { name: "folder", groups: true, hint: () => t("Choose the folder to work in"), run: (id, actions) => actions.openFolder(id) },
-  { name: "memory", groups: true, hint: () => t("Open the Memory Bank"), run: (id, actions) => actions.openMemoryBank(id) }
+  { name: "memory", groups: true, hint: () => t("Open the Memory Bank"), run: (id, actions) => actions.openMemoryBank(id) },
+  // A Bot's own chat only: a group chat's conversation is its own Session.
+  { name: "fork", hint: () => t("Fork this chat from its last finished turn. Earlier messages stay saved."), run: (id, actions) => actions.forkChat(id) }
 ];
 function commandOwner(roster, sessionId) {
   const surface = sideSurface(roster, sessionId);
@@ -18098,6 +18109,7 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
   }, [menu.x, menu.y, tick]);
+  const [wiping, setWiping] = (0, import_react49.useState)(false);
   if (menu.kind === "agent" || menu.kind === "agent-session") return (0, import_react49.createElement)(AgentMenu, { menu, roster, actions, leaving });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
@@ -18115,12 +18127,14 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       bot ? [t("Rename Bot"), PencilIcon, () => actions.renameBot(bot.id)] : null,
       bot ? [t("Edit Bot"), GearIcon, () => actions.openSettings("bots", bot.id)] : null,
       bot ? [t("Stop this Bot"), StopIcon, () => actions.stopBot(bot.id)] : null,
+      bot ? [wiping ? t("Click again to delete it for good") : t("Delete conversation"), TrashIcon, () => wiping ? actions.wipeChat(bot.id) : setWiping(true), true, true] : null,
       room2 ? [t("Group settings"), GearIcon, () => actions.openSettings("groups", room2.id)] : null,
       room2 ? [t("Rename group"), PencilIcon, () => actions.renameBot(room2.id)] : null,
       bot ? [t("Duplicate"), DuplicateIcon, async () => {
         const copy2 = await actions.duplicateBot(bot.id);
         actions.openSession(copy2.id);
       }] : null,
+      bot ? [t("Fork conversation"), ForkIcon, () => actions.forkChat(bot.id)] : null,
       bot && !isMainBot ? [t("Make Main Bot"), StarLineIcon, () => actions.setMain(bot.id, true)] : null,
       bot && isMainBot && mainCount > 1 ? [t("Remove Main Bot role"), StarLineIcon, () => actions.setMain(bot.id, false)] : null
     ],
@@ -18137,13 +18151,13 @@ function ContextMenu({ menu, roster, actions, leaving = false }) {
       import_react49.Fragment,
       { key: index },
       index > 0 ? (0, import_react49.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
-      group.map(([label, Icon, run2, danger]) => (0, import_react49.createElement)("button", {
+      group.map(([label, Icon, run2, danger, keep]) => (0, import_react49.createElement)("button", {
         key: label,
         type: "button",
         role: "menuitem",
         className: danger ? "bt-danger" : void 0,
         onClick: () => {
-          actions.closeMenu();
+          if (keep !== true) actions.closeMenu();
           void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
         }
       }, (0, import_react49.createElement)(Icon), label))

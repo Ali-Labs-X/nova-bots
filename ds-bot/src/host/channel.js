@@ -180,6 +180,38 @@ export function install(rt) {
     return rt.save()
   }
 
+  // The user forks a Bot's own chat: the runtime cuts a new Session from the exact
+  // prefix of the last finished turn, and that child becomes the Bot's current part
+  // while the Session it was cut from stays an earlier segment (store.js). A turn that
+  // runs, or a part switch in flight, would leave the cut inside a turn, so both are
+  // refused before anything is cut or written.
+  async function forkChat(botId) {
+    const bot = rt.botOf(botId)
+    if (bot === undefined) throw Object.assign(new Error('Unknown Bot'), { code: 'bot/not-found' })
+    const sessionId = rt.chatOf(bot.id)
+    const agent = await rt.resolveAgent(sessionId)
+    if (agent.status !== 'idle' || rt.isSwitching(sessionId)) {
+      throw Object.assign(new Error(`${bot.name} is working. Stop it or wait, then fork the chat.`), { code: 'bot/busy' })
+    }
+    const { sessionId: childId } = await ctx.sessionController.fork({ sessionId })
+    // The child is made on Nova's default model; a fresh part runs on the Bot's own
+    // route instead, and so does a fork (parts.js picks it, and applies it).
+    const picked = await rt.freshRoute(bot, agent.session)
+    if (picked !== undefined) await rt.selectRoute(bot, childId, picked)
+    ;(bot.segments ??= []).push({ sessionId, endedAt: Date.now() })
+    bot.sessionId = childId
+    // The save rebuilds the session indexes, so the child reads as the Bot's chat.
+    await rt.save()
+    // A model the user picked while the fork ran went to the earlier part, which was
+    // still the Bot's; from here on a change goes to the child.
+    const now = await rt.freshRoute(bot, agent.session)
+    if (now !== undefined && (now.ref !== picked?.ref || now.effort !== picked?.effort)) await rt.selectRoute(bot, childId, now)
+    // A task that stays on the earlier part would keep firing into it.
+    await rt.moveSchedules(sessionId, childId)
+      .catch(error => rt.warn('tasks of part %s were not moved to %s: %s', sessionId, childId, error))
+    return { sessionId: childId }
+  }
+
   const handle = async (endpoint, payload, signal) => {
     try {
       const body = payload ?? {}
@@ -428,6 +460,12 @@ export function install(rt) {
         case 'clear-chat':
           await rt.load()
           return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId }))
+        case 'wipe-chat':
+          await rt.load()
+          return ok(await rt.clearChat({ botId: body.botId, roomId: body.roomId, wipe: true }))
+        case 'fork-chat':
+          await rt.load()
+          return ok(await forkChat(String(body.botId ?? '')))
         case 'learning-answer':
           await rt.load()
           return ok(await rt.learningEndpoint(endpoint, body))
